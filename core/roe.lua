@@ -10,6 +10,7 @@ local Roe = {
     done_order = 0,
     data = nil,
     data_ok = false,
+    kill_set = nil,
     updated_at = 0,
 }
 
@@ -32,6 +33,40 @@ function Roe.load()
         vana.log('KillCount: roe data not read: ' .. tostring(result))
     end
     return Roe.data
+end
+
+-- Objective ids whose server trigger is DEFEAT_MOB or USE_WEAPONSKILL. The RoE update packet carries every active
+-- objective, including Spoils/synthesis/travel records, so the HUD filters against this set instead of showing all
+-- of them as if they were kill counters.
+function Roe.load_kill()
+    if Roe.kill_set ~= nil then return Roe.kill_set end
+    local path = addon.path .. '/data/roe_kill.lua'
+    local ok, ids = pcall(dofile, path)
+    local set = {}
+    if ok and type(ids) == 'table' then
+        for _, id in ipairs(ids) do
+            local n = tonumber(id)
+            if n then set[n] = true end
+        end
+    else
+        vana.log('KillCount: roe kill data not read: ' .. tostring(ids))
+    end
+    Roe.kill_set = set
+    return set
+end
+
+function Roe.is_kill(id)
+    local n = tonumber(id)
+    if not n then return false end
+    return Roe.load_kill()[n] == true
+end
+
+function Roe.kill_active()
+    local out = {}
+    for _, o in ipairs(Roe.active) do
+        if Roe.is_kill(o.id) then out[#out + 1] = o end
+    end
+    return out
 end
 
 function Roe.reset()

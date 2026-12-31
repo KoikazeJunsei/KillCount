@@ -12,6 +12,8 @@ Store.DEFAULT_CONFIG = {
     main_open = true,
     hud = true,
     tab = 1,
+    roe_kill_only = true,
+    minimized = false,
     widget = {
         session = true,
         today = true,
@@ -95,6 +97,8 @@ function Store.ensure_config()
     end
     if cfg.data.main_open == nil then cfg.data.main_open = true end
     if cfg.data.hud == nil then cfg.data.hud = true end
+    if cfg.data.roe_kill_only == nil then cfg.data.roe_kill_only = true end
+    if cfg.data.minimized == nil then cfg.data.minimized = false end
 end
 
 function Store.ensure_stats()

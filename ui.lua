@@ -107,6 +107,11 @@ local function draw_widget_chooser(ctx)
     for _, def in ipairs(WIDGET_DEFS) do
         checkbox_widget(ctx, def.key, def.label)
     end
+    local kv = { cfg.roe_kill_only ~= false }
+    if imgui.Checkbox('RoE widget: kill / WS-use objectives only##kc_roe_kill_only', kv) then
+        cfg.roe_kill_only = kv[1] == true
+        save_config(ctx)
+    end
     imgui.Separator()
 end
 
@@ -487,14 +492,23 @@ function UI.draw_hud(ctx)
         end
         if w.roe then
             local roe = ctx.roe
-            if #roe.active == 0 then
-                imgui.TextColored(P.dim, 'RoE: none')
+            local kill_only = cfg.roe_kill_only ~= false
+            local list = kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active
+            if #list == 0 then
+                if kill_only and #roe.active > 0 then
+                    imgui.TextColored(P.dim, ('RoE: no kill objectives (%d other active)'):format(#roe.active))
+                else
+                    imgui.TextColored(P.dim, 'RoE: none')
+                end
             else
-                imgui.Text(('RoE: %d active'):format(#roe.active))
-                for i, o in ipairs(roe.active) do
-                    if i > 3 then break end
+                imgui.Text(('RoE: %d %sactive'):format(#list, kill_only and 'kill ' or ''))
+                for i, o in ipairs(list) do
+                    if i > 4 then break end
                     local name, target = roe.info(o.id)
                     imgui.Text(('  %s %d%s'):format(name, o.p or 0, target > 0 and ('/' .. target) or ''))
+                end
+                if #list > 4 then
+                    imgui.TextColored(P.dim, ('  +%d more'):format(#list - 4))
                 end
             end
         end
