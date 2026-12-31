@@ -1,0 +1,105 @@
+-- KillCount: VanaCore settings stores.
+--   settings.json  (global)    window / HUD widget choices
+--   <Character>/counts.json    this character's kill counts and kill-log read position
+
+local Store = {}
+
+Store.WIDGETS = {
+    'session', 'today', 'total', 'zone', 'last', 'regime', 'roe', 'hunt', 'nm',
+}
+
+Store.DEFAULT_CONFIG = {
+    main_open = true,
+    hud = true,
+    tab = 1,
+    widget = {
+        session = true,
+        today = true,
+        total = false,
+        zone = true,
+        last = true,
+        regime = true,
+        roe = true,
+        hunt = true,
+        nm = false,
+    },
+}
+
+Store.DEFAULT_COUNTS = {
+    v = 1,
+    log_off = 0,
+    totals = { kills = 0, claimed = 0, nm = 0 },
+    today = { date = '', kills = 0, claimed = 0, nm = 0, zones = {} },
+    zones = {},
+    mobs = {},
+    last = nil,
+}
+
+local function copy(value)
+    if type(value) ~= 'table' then return value end
+    local out = {}
+    for k, v in pairs(value) do out[k] = copy(v) end
+    return out
+end
+
+Store.copy = copy
+
+Store.config = vana.settings.register({
+    name = 'settings',
+    scope = 'global',
+    defaults = Store.DEFAULT_CONFIG,
+})
+
+Store.on_change = nil
+
+Store.stats = vana.settings.register({
+    name = 'counts',
+    scope = 'character',
+    defaults = Store.DEFAULT_COUNTS,
+    changed = function()
+        if Store.on_change then
+            local ok, err = pcall(Store.on_change)
+            if not ok then vana.log('KillCount: store change: ' .. tostring(err)) end
+        end
+    end,
+})
+
+-- Older or hand-edited files may be missing newly added keys; fill them in.
+function Store.repair(store)
+    local d = store.data
+    local defaults = store.defaults
+    if type(d) ~= 'table' then return end
+    for k, v in pairs(defaults) do
+        if d[k] == nil then d[k] = copy(v) end
+    end
+    if type(d.totals) == 'table' then
+        for k, v in pairs(defaults.totals) do
+            if d.totals[k] == nil then d.totals[k] = v end
+        end
+    end
+    if type(d.today) == 'table' then
+        for k, v in pairs(defaults.today) do
+            if d.today[k] == nil then d.today[k] = copy(v) end
+        end
+    end
+end
+
+function Store.ensure_config()
+    local cfg = Store.config
+    Store.repair(cfg)
+    if type(cfg.data.widget) ~= 'table' then cfg.data.widget = copy(Store.DEFAULT_CONFIG.widget) end
+    for _, key in ipairs(Store.WIDGETS) do
+        if cfg.data.widget[key] == nil then
+            cfg.data.widget[key] = Store.DEFAULT_CONFIG.widget[key]
+        end
+    end
+    if cfg.data.main_open == nil then cfg.data.main_open = true end
+    if cfg.data.hud == nil then cfg.data.hud = true end
+end
+
+function Store.ensure_stats()
+    local st = Store.stats
+    Store.repair(st)
+end
+
+return Store

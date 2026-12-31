@@ -1,0 +1,85 @@
+-- KillCount: live Records of Eminence objectives.
+-- 0x111 Eminence Update: 30 slots of RoE id (low 12 bits) + progress (upper 20).
+-- 0x112 RoE Quest Log: 128-byte completion bitfield + order page.
+-- Names/goals come from data/roe.lua (generated from the game's data files,
+-- the same table ChadcoreMenu uses). Live only: no history is kept.
+
+local Roe = {
+    active = {},
+    done_bits = nil,
+    done_order = 0,
+    data = nil,
+    data_ok = false,
+    updated_at = 0,
+}
+
+local function u32(data, off)
+    local a, b, c, d = data:byte(off + 1, off + 4)
+    if not a or not d then return 0 end
+    return a + b * 256 + c * 65536 + d * 16777216
+end
+
+function Roe.load()
+    if Roe.data ~= nil or Roe.data_ok then return Roe.data end
+    local path = addon.path .. '/data/roe.lua'
+    local ok, result = pcall(dofile, path)
+    if ok and type(result) == 'table' then
+        Roe.data = result
+        Roe.data_ok = true
+    else
+        Roe.data = false
+        Roe.data_ok = false
+        vana.log('KillCount: roe data not read: ' .. tostring(result))
+    end
+    return Roe.data
+end
+
+function Roe.reset()
+    Roe.active = {}
+    Roe.done_bits = nil
+    Roe.done_order = 0
+    Roe.updated_at = 0
+end
+
+function Roe.on_packet(id, data)
+    if type(data) ~= 'string' then return end
+    if id == 0x111 and #data >= 0x7c then
+        Roe.load()
+        local list = {}
+        for i = 0, 29 do
+            local v = u32(data, 0x04 + i * 4)
+            local qid = v % 4096
+            if qid ~= 0 then
+                list[#list + 1] = { id = qid, p = math.floor(v / 4096) }
+            end
+        end
+        Roe.active = list
+        Roe.updated_at = os.time()
+    elseif id == 0x112 and #data >= 0x88 then
+        Roe.done_bits = data:sub(5, 132)
+        Roe.done_order = u32(data, 0x84)
+        Roe.updated_at = os.time()
+    end
+end
+
+function Roe.is_done(id)
+    if not Roe.done_bits or id == nil then return false end
+    local index = tonumber(id) - (tonumber(Roe.done_order) or 0) * 1024
+    if index == nil or index < 0 or index > 1023 then return false end
+    local byte = Roe.done_bits:byte(math.floor(index / 8) + 1)
+    if not byte then return false end
+    return math.floor(byte / (2 ^ (index % 8))) % 2 == 1
+end
+
+function Roe.info(id)
+    local data = Roe.load()
+    local q = data and data.q and data.q[id]
+    if q then return q[1] or ('RoE #' .. tostring(id)), tonumber(q[2]) or 0 end
+    return 'RoE #' .. tostring(id), 0
+end
+
+function Roe.count()
+    return #Roe.active
+end
+
+return Roe
