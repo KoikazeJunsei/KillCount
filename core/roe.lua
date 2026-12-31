@@ -95,16 +95,19 @@ function Roe.is_challenge(id)
     return Roe.load_challenges()[n] == true
 end
 
--- Entries the HUD should show. With kill_only, include kill/WS-use objectives plus every active timed challenge;
--- with kill_only off, show every active RoE record.
+-- Entries the HUD should show. With kill_only, include every active timed challenge first (they rotate), then
+-- kill/WS-use objectives; with kill_only off, show every active RoE record, still with challenges first.
 function Roe.hud_active(kill_only)
-    local out = {}
+    local challenges, others = {}, {}
     for _, o in ipairs(Roe.active) do
-        if (not kill_only) or Roe.is_kill(o.id) or Roe.is_challenge(o.id) then
-            out[#out + 1] = o
+        if Roe.is_challenge(o.id) then
+            challenges[#challenges + 1] = o
+        elseif (not kill_only) or Roe.is_kill(o.id) then
+            others[#others + 1] = o
         end
     end
-    return out
+    for _, o in ipairs(others) do challenges[#challenges + 1] = o end
+    return challenges
 end
 
 function Roe.reset()
