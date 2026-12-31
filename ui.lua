@@ -112,6 +112,17 @@ local function draw_widget_chooser(ctx)
         cfg.roe_kill_only = kv[1] == true
         save_config(ctx)
     end
+    local rv = { cfg.hud_align ~= 'left' }
+    if imgui.Checkbox('HUD right-aligned (uncheck for left)##kc_hud_right', rv) then
+        cfg.hud_align = rv[1] and 'right' or 'left'
+        save_config(ctx)
+    end
+    if cfg.roe_hidden and next(cfg.roe_hidden) ~= nil then
+        if imgui.Button('Re-pin hidden RoE objectives') then
+            cfg.roe_hidden = {}
+            save_config(ctx)
+        end
+    end
     imgui.Separator()
 end
 
@@ -421,115 +432,227 @@ function UI.draw_main(ctx)
     end
 end
 
+local function hud_shadow_text(dl, x, y, str, color, font, size)
+    local sh = math.max(1, S(1.5))
+    kit.text(dl, x + sh, y + sh, str, '#000000', font, size, 0.88)
+    kit.text(dl, x, y, str, color, font, size, 1)
+end
+
+local function hud_entries(ctx, cfg)
+    local entries = {}
+    local kills = ctx.kills
+    local t = kills.today()
+    local d = kills.data()
+    local totals = d and d.totals or {}
+    local sess = kills.session
+    local w = cfg.widget or {}
+    local function add(title, body, progress, unpin, roe_id, color)
+        entries[#entries + 1] = { title = title, body = body, progress = progress,
+            unpin = unpin, roe_id = roe_id, color = color }
+    end
+    if w.session then
+        add('SESSION', ('%d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and (' (%d NM)'):format(sess.nm) or ''), nil, 'session')
+    end
+    if w.today then
+        add('TODAY', ('%d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and (' (%d NM)'):format(t.nm) or ''), nil, 'today')
+    end
+    if w.total then
+        add('ALL TIME', ('%d kills'):format(totals.kills or 0), nil, 'total')
+    end
+    if w.zone then
+        local zone = kills.current_zone()
+        add('ZONE', ('%s · today %d · total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)), nil, 'zone')
+    end
+    if w.last then
+        local last = kills.last()
+        if last then
+            add('LAST KILL', ('%s%s'):format(kills.mob_name(last.mob), last.nm and ' [NM]' or ''), nil, 'last')
+        end
+    end
+    if w.nm then
+        add('NM KILLS', ('today %d · session %d'):format(t.nm or 0, sess.nm or 0), nil, 'nm')
+    end
+    if w.regime then
+        local r = ctx.regime
+        if r.is_active() then
+            add('FOV / GOV', ('%s%s'):format(r.area or 'active', r.complete and ' · COMPLETE' or ''), nil, 'regime')
+            if #r.enemies == 0 and r.last_progress then
+                add('TARGETS', nil, { p = r.last_progress.current or 0, total = r.last_progress.total or 0 }, 'regime')
+            else
+                for i, e in ipairs(r.enemies) do
+                    if i > 4 then break end
+                    add(tostring(e.name), nil, { p = e.killed or 0, total = e.total or 0 }, 'regime')
+                end
+            end
+        else
+            add('FOV / GOV', 'none', nil, 'regime', nil, P.dim)
+        end
+    end
+    if w.roe then
+        local roe = ctx.roe
+        local kill_only = cfg.roe_kill_only ~= false
+        local list = (roe.hud_active and roe.hud_active(kill_only))
+            or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
+        local hidden = cfg.roe_hidden or {}
+        local shown = 0
+        for _, o in ipairs(list) do
+            local key = tostring(o.id)
+            if not hidden[key] and not hidden[o.id] then
+                local name, target = roe.info(o.id)
+                local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'roe', o.id, is_challenge and P.cyan or P.accent2)
+                shown = shown + 1
+            end
+        end
+        if shown == 0 then
+            add('ROE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, P.dim)
+        end
+    end
+    if w.hunt then
+        local h = ctx.hunt
+        if h.active and h.target_ready then
+            add('HUNT', ('turn in%s'):format(h.target and (' · ' .. kills.mob_name(h.target)) or ''), nil, 'hunt', nil, P.green)
+        elseif h.active then
+            add('HUNT', 'active', nil, 'hunt')
+        else
+            add('HUNT', 'none', nil, 'hunt', nil, P.dim)
+        end
+    end
+    return entries
+end
+
 function UI.draw_hud(ctx)
     if not imgui then return end
     if not T.ensure() then return end
     local cfg = ctx.config.data
     local minimized = cfg.minimized == true
     if not cfg.hud and not minimized then return end
-    local w = cfg.widget or {}
-    local any = false
-    for _, def in ipairs(WIDGET_DEFS) do
-        if w[def.key] then any = true; break end
-    end
-    if not any and not minimized then return end
+    local entries = hud_entries(ctx, cfg)
+    if #entries == 0 and not minimized then return end
 
     local fonts = T.fonts or kit.fonts or {}
-    local text_font = fonts.text or imgui.GetFont()
+    local f_title = fonts.semi or fonts.text or imgui.GetFont()
+    local f_body = fonts.text or imgui.GetFont()
+    local title_size, body_size, head_size = S(15), S(13), S(12)
+    local btn = S(18)
+    local pad = S(8)
+    local gap = S(8)
+
+    local heading = 'KILLCOUNT --'
+    local _, heading_h = kit.measure(heading, f_title, head_size)
+    heading_h = math.max(S(14), heading_h or S(14))
+
+    local rows = {}
+    local content_w = S(220)
+    for _, e in ipairs(entries) do
+        local tw, th = kit.measure(e.title, f_title, title_size)
+        local bw, bh, pw, ph = 0, 0, 0, 0
+        if e.body then bw, bh = kit.measure(e.body, f_body, body_size) end
+        if e.progress then
+            pw, ph = kit.measure(('%d / %d'):format(e.progress.p or 0, e.progress.total or 0), f_body, body_size)
+        end
+        local title_h = math.max(btn, th or title_size)
+        local h = title_h
+        if e.progress then h = h + S(2) + S(5) + S(2) + (ph or body_size) end
+        if e.body then h = h + S(2) + (bh or body_size) end
+        local w = math.max(tw or 0, bw or 0, pw or 0) + btn + gap
+        rows[#rows + 1] = { e = e, tw = tw or 0, bw = bw or 0, pw = pw or 0, ph = ph or body_size,
+            h = h, w = w, title_h = title_h }
+        if w > content_w then content_w = w end
+    end
+    local settings_text = 'Settings'
+    local settings_w = (select(1, kit.measure(settings_text, f_body, body_size)) or S(60)) + S(20)
+    if settings_w > content_w then content_w = settings_w end
+
+    local win_w = content_w + pad * 2
+    local win_h = pad + heading_h + S(10)
+    for _, r in ipairs(rows) do
+        win_h = win_h + r.h + S(10)
+    end
+    win_h = win_h + S(2) + S(22) + pad
+
+    local sw = 1920
+    local ok, screen_w = pcall(vana.ui.screen)
+    if ok and screen_w and screen_w > 0 then sw = screen_w end
+    local align_right = cfg.hud_align ~= 'left'
+    local pos_x = align_right and (sw - win_w - S(16)) or S(24)
     local keep = { true }
-    imgui.SetNextWindowPos({ S(24), S(120) }, 4)
-    T.push({ S(12), S(10) }, P.side)
-    if imgui.Begin('KillCount Widget###killcount_hud', keep, 1 + 2 + 64) then
-        imgui.PushFont(text_font, S(kit.BODY or 15))
-        imgui.TextColored(P.accent2, 'KILLCOUNT')
-        imgui.SameLine(0, S(8))
-        if imgui.Button('Settings##kc_hud_settings', { S(84), S(28) }) then
+    imgui.SetNextWindowPos({ pos_x, S(120) }, 1)
+    imgui.SetNextWindowSize({ win_w, win_h }, 1)
+    imgui.SetNextWindowBgAlpha(0)
+    T.push({ 0, 0 }, P.bg)
+    local flags = 1 + 2 + 4 + 8 + 16 + 32 + 128 + 256 + T.NO_NAV
+    if imgui.Begin('KillCount Widget###killcount_hud', keep, flags) then
+        local x, y = imgui.GetWindowPos()
+        local dl = imgui.GetWindowDrawList()
+        imgui.Dummy({ win_w, win_h }) -- reserve the window rect for the draw-list content
+
+        local left = x + pad
+        local right_edge = x + win_w - pad
+        local text_left = align_right and left or (left + btn + gap)
+        local text_right = align_right and (right_edge - btn - gap) or right_edge
+        local bar_w = math.max(S(40), text_right - text_left)
+
+        local cy = y + pad
+        local hw = kit.measure(heading, f_title, head_size) or S(90)
+        local hx = align_right and (right_edge - hw) or left
+        hud_shadow_text(dl, hx, cy, heading, P.dim, f_title, head_size)
+        cy = cy + heading_h + S(10)
+
+        for ri, r in ipairs(rows) do
+            local e = r.e
+            local bx = align_right and (right_edge - btn) or left
+            local by = cy + math.floor((r.title_h - btn) / 2)
+            local hovered, clicked = kit.hit('##kc_unpin_' .. tostring(ri) .. '_' .. tostring(e.unpin), bx, by, btn, btn)
+            T.fill(dl, bx, by, btn, btn, '#FFFFFF', S(3), 0, hovered and 0.14 or 0.06)
+            T.outline(dl, bx, by, btn, btn, hovered and P.accent or '#FFFFFF', S(3), 0, 1, hovered and 0.9 or 0.18)
+            kit.icon_centred(dl, bx + btn / 2, by + btn / 2, 'pin', hovered and P.accent2 or P.text, S(10))
+            if clicked then
+                if e.unpin == 'roe' and e.roe_id ~= nil then
+                    cfg.roe_hidden = cfg.roe_hidden or {}
+                    cfg.roe_hidden[tostring(e.roe_id)] = true
+                elseif e.unpin then
+                    cfg.widget[e.unpin] = false
+                end
+                save_config(ctx)
+            end
+
+            local tx = align_right and (text_right - r.tw) or text_left
+            hud_shadow_text(dl, tx, cy, e.title, e.color or P.accent2, f_title, title_size)
+
+            local row_y = cy + r.title_h + S(2)
+            if e.progress then
+                local p = math.max(0, math.min(1, (e.progress.p or 0) / math.max(1, e.progress.total or 0)))
+                T.fill(dl, text_left, row_y + S(1), bar_w, S(5), '#000000', S(3), 0, 0.55)
+                T.fill(dl, text_left, row_y, bar_w, S(5), '#000000', S(3), 0, 0.65)
+                if p > 0 then
+                    T.fill(dl, text_left, row_y, math.max(S(5), bar_w * p), S(5), e.color or P.cyan, S(3))
+                end
+                T.outline(dl, text_left, row_y, bar_w, S(5), '#FFFFFF', S(3), 0, 1, 0.15)
+                local ptext = ('%d / %d'):format(e.progress.p or 0, e.progress.total or 0)
+                local ptx = align_right and (text_right - r.pw) or text_left
+                hud_shadow_text(dl, ptx, row_y + S(5) + S(2), ptext, P.dim, f_body, body_size)
+                row_y = row_y + S(5) + S(2) + r.ph
+            end
+            if e.body then
+                local btx = align_right and (text_right - r.bw) or text_left
+                hud_shadow_text(dl, btx, row_y, e.body, P.text, f_body, body_size)
+            end
+            cy = cy + r.h + S(10)
+        end
+
+        local sx = align_right and (right_edge - settings_w) or left
+        local sy = y + win_h - pad - S(22)
+        local shov, sclick = kit.hit('##kc_hud_settings', sx, sy, settings_w, S(22))
+        T.fill(dl, sx, sy, settings_w, S(22), '#FFFFFF', S(3), 0, shov and 0.12 or 0.05)
+        T.outline(dl, sx, sy, settings_w, S(22), shov and P.accent or '#FFFFFF', S(3), 0, 1, shov and 0.9 or 0.15)
+        local stw = select(1, kit.measure(settings_text, f_body, body_size)) or S(60)
+        local stx = align_right and (sx + (settings_w - stw) / 2) or (sx + S(10))
+        hud_shadow_text(dl, stx, sy + S(4), settings_text, P.dim, f_body, body_size)
+        if sclick then
             UI.open_main()
         end
-        imgui.Separator()
-        local kills = ctx.kills
-        local t = kills.today()
-        local d = kills.data()
-        local totals = d and d.totals or {}
-        local sess = kills.session
-
-        if w.session then
-            imgui.Text(('Session: %d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and ('  (%d NM)'):format(sess.nm) or ''))
-        end
-        if w.today then
-            imgui.Text(('Today: %d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and ('  (%d NM)'):format(t.nm) or ''))
-        end
-        if w.total then
-            imgui.Text(('Total: %d kills'):format(totals.kills or 0))
-        end
-        if w.zone then
-            local zone = kills.current_zone()
-            imgui.Text(('Zone: %s  today %d, total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)))
-        end
-        if w.last then
-            local last = kills.last()
-            if last then
-                imgui.Text(('Last: %s%s'):format(kills.mob_name(last.mob), last.nm and '  [NM]' or ''))
-            end
-        end
-        if w.nm then
-            imgui.Text(('NMs today: %d   session: %d'):format(t.nm or 0, sess.nm or 0))
-        end
-        if w.regime then
-            local r = ctx.regime
-            if r.is_active() then
-                imgui.TextColored(P.text, ('FoV/GoV: %s%s'):format(r.area or 'active', r.complete and '  COMPLETE' or ''))
-                if #r.enemies == 0 and r.last_progress then
-                    imgui.Text(('  targets %d/%d'):format(r.last_progress.current or 0, r.last_progress.total or 0))
-                end
-                for i, e in ipairs(r.enemies) do
-                    if i > 4 then break end
-                    imgui.Text(('  %s %d/%d'):format(e.name, e.killed or 0, e.total or 0))
-                end
-            else
-                imgui.TextColored(P.dim, 'FoV/GoV: none')
-            end
-        end
-        if w.roe then
-            local roe = ctx.roe
-            local kill_only = cfg.roe_kill_only ~= false
-            local list = (roe.hud_active and roe.hud_active(kill_only))
-                or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
-            if #list == 0 then
-                if kill_only and #roe.active > 0 then
-                    imgui.TextColored(P.dim, ('RoE: no kill objectives (%d other active)'):format(#roe.active))
-                else
-                    imgui.TextColored(P.dim, 'RoE: none')
-                end
-            else
-                local challenges = 0
-                for _, o in ipairs(list) do
-                    if roe.is_challenge and roe.is_challenge(o.id) then challenges = challenges + 1 end
-                end
-                imgui.Text(('RoE: %d active%s'):format(#list,
-                    challenges > 0 and (' (%d challenge%s)'):format(challenges, challenges == 1 and '' or 's') or ''))
-                for i, o in ipairs(list) do
-                    if i > 4 then break end
-                    local name, target = roe.info(o.id)
-                    local tag = (roe.is_challenge and roe.is_challenge(o.id)) and '[challenge] ' or ''
-                    imgui.Text(('  %s%s %d%s'):format(tag, name, o.p or 0, target > 0 and ('/' .. target) or ''))
-                end
-                if #list > 4 then
-                    imgui.TextColored(P.dim, ('  +%d more'):format(#list - 4))
-                end
-            end
-        end
-        if w.hunt then
-            local h = ctx.hunt
-            if h.active and h.target_ready then
-                imgui.TextColored(P.green, ('Hunt: turn in%s'):format(h.target and (' - ' .. kills.mob_name(h.target)) or ''))
-            elseif h.active then
-                imgui.TextColored(P.accent2, 'Hunt: active')
-            else
-                imgui.TextColored(P.dim, 'Hunt: none')
-            end
-        end
-        imgui.PopFont()
     end
     imgui.End()
     T.pop()

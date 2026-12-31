@@ -13,6 +13,8 @@ Store.DEFAULT_CONFIG = {
     hud = true,
     tab = 1,
     roe_kill_only = true,
+    hud_align = 'right',
+    roe_hidden = {},
     minimized = false,
     widget = {
         session = true,
@@ -98,6 +100,8 @@ function Store.ensure_config()
     if cfg.data.main_open == nil then cfg.data.main_open = true end
     if cfg.data.hud == nil then cfg.data.hud = true end
     if cfg.data.roe_kill_only == nil then cfg.data.roe_kill_only = true end
+    if cfg.data.hud_align == nil then cfg.data.hud_align = 'right' end
+    if type(cfg.data.roe_hidden) ~= 'table' then cfg.data.roe_hidden = {} end
     if cfg.data.minimized == nil then cfg.data.minimized = false end
 end
 
