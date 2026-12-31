@@ -44,12 +44,16 @@ end
 local function tab_button(ctx, idx, label)
     local cfg = cfg_of(ctx)
     local active = (tonumber(cfg.tab) or 1) == idx
+    local fonts = T.fonts or kit.fonts or {}
+    local tf = fonts.text or imgui.GetFont()
+    local tw = (kit.measure and kit.measure(label, tf, S(kit.BODY or 16))) or S(90)
+    local bw = math.max(S(72), tw + S(28))
     imgui.PushStyleColor(21, T.rgba(active and P.accent_bg or P.well))
     imgui.PushStyleColor(22, T.rgba(P.hover))
     imgui.PushStyleColor(23, T.rgba(P.accent_lo))
     imgui.PushStyleColor(0, T.rgba(active and P.accent2 or P.text2))
     imgui.PushStyleVar(kit.VAR.FrameRounding, S(14))
-    local clicked = imgui.Button(label .. '##kc_tab_' .. idx, { S(112), S(28) })
+    local clicked = imgui.Button(label .. '##kc_tab_' .. idx, { bw, S(30) })
     imgui.PopStyleVar(1)
     imgui.PopStyleColor(4)
     if clicked then
@@ -69,9 +73,9 @@ local function draw_widget_chooser(ctx)
         save_config(ctx)
     end
     imgui.TextColored(P.dim, 'Display:')
-    for i, def in ipairs(WIDGET_DEFS) do
+    -- one per line: long labels ("FoV / GoV regime", "All-time total") were colliding in a fixed 3-column grid
+    for _, def in ipairs(WIDGET_DEFS) do
         checkbox_widget(ctx, def.key, def.label)
-        if i % 3 ~= 0 and i ~= #WIDGET_DEFS then imgui.SameLine(S(176)) end
     end
     imgui.Separator()
 end
@@ -243,18 +247,28 @@ local function draw_frame(ctx)
     local title_x = x + S(42)
     local title_size = S((kit.BODY or 15) + 3)
     kit.text_mid(dl, title_x, y + S(21), 'KILLCOUNT', P.text, title_font, title_size)
-    local tw = kit.measure and kit.measure('KILLCOUNT', title_font, title_size) or S(110)
-    kit.text_mid(dl, title_x + tw + S(12), y + S(22), 'kill ledger & objectives', P.dim, text_font, S((kit.SMALL or 13) - 1))
 
-    -- close button: a quiet x at the right of the title line, lit rose under the mouse
-    local bx, by = x + ww - S(32), y + S(11)
-    local hovered, clicked = kit.hit('##kc_close', bx, by, S(22), S(22))
-    if hovered then T.fill(dl, bx, by, S(22), S(22), P.hover, S(4)) end
-    local cx, cy = bx + S(11), by + S(11)
-    local xcol = hovered and P.rose or P.dim
+    -- title-bar buttons, right to left: close and minimize-to-widget
+    local title_y = y + S(11)
+    local close_bx = x + ww - S(32)
+    local min_bx = close_bx - S(26)
+    local close_hovered, close_clicked = kit.hit('##kc_close', close_bx, title_y, S(22), S(22))
+    if close_hovered then T.fill(dl, close_bx, title_y, S(22), S(22), P.hover, S(4)) end
+    local cx, cy = close_bx + S(11), title_y + S(11)
+    local xcol = close_hovered and P.rose or P.dim
     dl:AddLine({ cx - S(4), cy - S(4) }, { cx + S(4), cy + S(4) }, kit.u32(xcol), math.max(1, S(1.4)))
     dl:AddLine({ cx - S(4), cy + S(4) }, { cx + S(4), cy - S(4) }, kit.u32(xcol), math.max(1, S(1.4)))
-    if clicked then
+
+    local min_hovered, min_clicked = kit.hit('##kc_min', min_bx, title_y, S(22), S(22))
+    if min_hovered then T.fill(dl, min_bx, title_y, S(22), S(22), P.hover, S(4)) end
+    local mcx, mcy = min_bx + S(11), title_y + S(11)
+    local mcol = min_hovered and P.accent2 or P.dim
+    dl:AddLine({ mcx - S(5), mcy }, { mcx + S(5), mcy }, kit.u32(mcol), math.max(1, S(1.6)))
+    if min_clicked then
+        UI.set_minimized(true)
+        return
+    end
+    if close_clicked then
         UI.set_visible(false)
         return
     end
@@ -285,6 +299,7 @@ function UI.toggle_main()
     if UI.ctx then
         local c = UI.ctx.config.data
         c.main_open = not c.main_open
+        if c.main_open then c.minimized = false end
         UI.open[1] = c.main_open
         save_config(UI.ctx)
     end
@@ -292,8 +307,33 @@ end
 
 function UI.set_visible(show)
     if UI.ctx then
-        UI.ctx.config.data.main_open = show and true or false
-        UI.open[1] = UI.ctx.config.data.main_open
+        local c = UI.ctx.config.data
+        c.main_open = show and true or false
+        if c.main_open then c.minimized = false end
+        UI.open[1] = c.main_open
+        save_config(UI.ctx)
+    end
+end
+
+function UI.set_minimized(min)
+    if UI.ctx then
+        local c = UI.ctx.config.data
+        c.minimized = min and true or false
+        if c.minimized then
+            c.main_open = false
+            c.hud = true -- the compact widget is the minimized form
+        end
+        UI.open[1] = c.main_open == true
+        save_config(UI.ctx)
+    end
+end
+
+function UI.open_main()
+    if UI.ctx then
+        local c = UI.ctx.config.data
+        c.minimized = false
+        c.main_open = true
+        UI.open[1] = true
         save_config(UI.ctx)
     end
 end
@@ -314,6 +354,9 @@ function UI.draw_main(ctx)
     UI.open[1] = cfg.main_open == true
     if UI.open[1] then
         local flags = kit.WINDOW_FLAGS or (1 + 2 + 8 + 16 + 32 + 128 + T.NO_NAV)
+        -- kit.WINDOW_FLAGS includes NoResize (2); remove only that bit so the panel can be dragged bigger/smaller.
+        if math.floor(flags / 2) % 2 == 1 then flags = flags - 2 end
+        imgui.SetNextWindowSizeConstraints({ S(520), S(420) }, { S(1200), S(940) })
         imgui.SetNextWindowSize({ S(680), S(620) }, 4)
         T.push({ 0, 0 }, P.bg)
         if imgui.Begin('KillCount###killcount', UI.open, flags) then
@@ -333,13 +376,14 @@ function UI.draw_hud(ctx)
     if not imgui then return end
     if not T.ensure() then return end
     local cfg = ctx.config.data
-    if not cfg.hud then return end
+    local minimized = cfg.minimized == true
+    if not cfg.hud and not minimized then return end
     local w = cfg.widget or {}
     local any = false
     for _, def in ipairs(WIDGET_DEFS) do
         if w[def.key] then any = true; break end
     end
-    if not any then return end
+    if not any and not minimized then return end
 
     local fonts = T.fonts or kit.fonts or {}
     local text_font = fonts.text or imgui.GetFont()
@@ -349,6 +393,10 @@ function UI.draw_hud(ctx)
     if imgui.Begin('KillCount Widget###killcount_hud', keep, 1 + 2 + 64) then
         imgui.PushFont(text_font, S(kit.BODY or 15))
         imgui.TextColored(P.accent2, 'KILLCOUNT')
+        imgui.SameLine(0, S(8))
+        if imgui.Button('Settings##kc_hud_settings', { S(84), S(28) }) then
+            UI.open_main()
+        end
         imgui.Separator()
         local kills = ctx.kills
         local t = kills.today()
