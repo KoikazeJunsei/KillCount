@@ -14,6 +14,8 @@ Store.DEFAULT_CONFIG = {
     tab = 1,
     roe_kill_only = true,
     hud_align = 'right',
+    hud_font_size = 15,
+    hud_spacing = 12,
     hud_x = 0,
     hud_y = 0,
     hud_w = 0,
@@ -105,6 +107,8 @@ function Store.ensure_config()
     if cfg.data.hud == nil then cfg.data.hud = true end
     if cfg.data.roe_kill_only == nil then cfg.data.roe_kill_only = true end
     if cfg.data.hud_align == nil then cfg.data.hud_align = 'right' end
+    if cfg.data.hud_font_size == nil then cfg.data.hud_font_size = 15 end
+    if cfg.data.hud_spacing == nil then cfg.data.hud_spacing = 12 end
     if cfg.data.hud_x == nil then cfg.data.hud_x = 0 end
     if cfg.data.hud_y == nil then cfg.data.hud_y = 0 end
     if cfg.data.hud_w == nil then cfg.data.hud_w = 0 end

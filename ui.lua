@@ -121,6 +121,16 @@ local function draw_widget_chooser(ctx)
         cfg.hud_y = 0
         save_config(ctx)
     end
+    local fs = { tonumber(cfg.hud_font_size) or 15 }
+    if imgui.SliderInt('HUD font size##kc_hud_font_size', fs, 10, 28) then
+        cfg.hud_font_size = fs[1]
+        save_config(ctx)
+    end
+    local vs = { tonumber(cfg.hud_spacing) or 12 }
+    if imgui.SliderInt('HUD vertical spacing##kc_hud_spacing', vs, 0, 24) then
+        cfg.hud_spacing = vs[1]
+        save_config(ctx)
+    end
     if imgui.Button('Reset HUD position and size') then
         cfg.hud_x, cfg.hud_y, cfg.hud_w, cfg.hud_h = 0, 0, 0, 0
         save_config(ctx)
@@ -543,14 +553,19 @@ function UI.draw_hud(ctx)
     local fonts = T.fonts or kit.fonts or {}
     local f_title = fonts.semi or fonts.text or imgui.GetFont()
     local f_body = fonts.text or imgui.GetFont()
-    local title_size, body_size, head_size = S(15), S(13), S(12)
+    local base_font = math.max(8, tonumber(cfg.hud_font_size) or 15)
+    -- kit.text/measure apply VanaCore's scale themselves; pass unscaled point sizes.
+    local title_size = base_font
+    local body_size = math.max(8, base_font - 2)
+    local head_size = math.max(8, base_font - 3)
+    local v_gap = S(math.max(0, tonumber(cfg.hud_spacing) or 12))  
     local btn = S(18)
     local pad = S(8)
     local gap = S(8)
 
     local heading = 'KILLCOUNT --'
     local _, heading_h = kit.measure(heading, f_title, head_size)
-    heading_h = math.max(S(14), heading_h or S(14))
+    heading_h = math.max(S(math.max(14, base_font)), heading_h or S(math.max(14, base_font)))
 
     local rows = {}
     local content_w = S(220)
@@ -574,10 +589,10 @@ function UI.draw_hud(ctx)
     local settings_w = (select(1, kit.measure(settings_text, f_body, body_size)) or S(60)) + S(20)
     if settings_w > content_w then content_w = settings_w end
 
-    local auto_w = content_w + pad * 2
-    local auto_h = pad + heading_h + S(10)
+    local auto_w = content_w + pad * 2 + S(4)
+    local auto_h = pad + heading_h + v_gap
     for _, r in ipairs(rows) do
-        auto_h = auto_h + r.h + S(10)
+        auto_h = auto_h + r.h + v_gap
     end
     auto_h = auto_h + S(2) + S(22) + pad
     local win_w = math.max(auto_w, tonumber(cfg.hud_w) or 0)
@@ -586,9 +601,19 @@ function UI.draw_hud(ctx)
     local sw = 1920
     local ok, screen_w = pcall(vana.ui.screen)
     if ok and screen_w and screen_w > 0 then sw = screen_w end
+    local dw, dh, k = sw, 1080, 1
+    if kit.display ~= nil then
+        local okd, d_w, d_h, d_k = pcall(kit.display, sw, 1080)
+        if okd then
+            dw = (d_w and d_w > 0) and d_w or sw
+            dh = (d_h and d_h > 0) and d_h or 1080
+            k = (d_k and d_k > 0) and d_k or 1
+        end
+    end
     local align_right = cfg.hud_align ~= 'left'
-    local pos_x = (tonumber(cfg.hud_x) or 0) > 0 and cfg.hud_x or (align_right and (sw - win_w - S(16)) or S(24))
-    local pos_y = (tonumber(cfg.hud_y) or 0) > 0 and cfg.hud_y or S(120)                                         
+    local pos_x = (tonumber(cfg.hud_x) or 0) > 0 and cfg.hud_x
+        or (align_right and (dw - (win_w + S(16)) * k) or (S(24) * k))
+    local pos_y = (tonumber(cfg.hud_y) or 0) > 0 and cfg.hud_y or (S(120) * k)
     local keep = { true }
     imgui.SetNextWindowPos({ pos_x, pos_y }, 1)
     imgui.SetNextWindowSize({ win_w, win_h }, 1)
@@ -610,7 +635,7 @@ function UI.draw_hud(ctx)
         local hw = kit.measure(heading, f_title, head_size) or S(90)
         local hx = align_right and (right_edge - hw) or left
         hud_shadow_text(dl, hx, cy, heading, P.dim, f_title, head_size)
-        cy = cy + heading_h + S(10)
+        cy = cy + heading_h + v_gap
         local any_button_hovered = false
 
         for ri, r in ipairs(rows) do
@@ -621,7 +646,7 @@ function UI.draw_hud(ctx)
             if hovered then any_button_hovered = true end
             T.fill(dl, bx, by, btn, btn, '#FFFFFF', S(3), 0, hovered and 0.14 or 0.06)
             T.outline(dl, bx, by, btn, btn, hovered and P.accent or '#FFFFFF', S(3), 0, 1, hovered and 0.9 or 0.18)
-            kit.icon_centred(dl, bx + btn / 2, by + btn / 2, 'pin', hovered and P.accent2 or P.text, S(10))
+            kit.icon_centred(dl, bx + btn / 2, by + btn / 2, 'pin', hovered and P.accent2 or P.text, 10)
             if clicked then
                 if e.unpin == 'roe' and e.roe_id ~= nil then
                     cfg.roe_hidden = cfg.roe_hidden or {}
@@ -653,7 +678,7 @@ function UI.draw_hud(ctx)
                 local btx = align_right and (text_right - r.bw) or text_left
                 hud_shadow_text(dl, btx, row_y, e.body, P.text, f_body, body_size)
             end
-            cy = cy + r.h + S(10)
+            cy = cy + r.h + v_gap
         end
 
         local sx = left
@@ -683,8 +708,8 @@ function UI.draw_hud(ctx)
             hud_resize = hud_resize or { grab = { mx - (x + win_w), my - (y + win_h) } }
             if (tonumber(cfg.hud_x) or 0) <= 0 then cfg.hud_x = math.floor(x) end
             if (tonumber(cfg.hud_y) or 0) <= 0 then cfg.hud_y = math.floor(y) end
-            cfg.hud_w = math.max(auto_w, math.floor((mx - hud_resize.grab[1]) - x))
-            cfg.hud_h = math.max(auto_h, math.floor((my - hud_resize.grab[2]) - y))
+            cfg.hud_w = math.max(auto_w, math.floor((mx - hud_resize.grab[1] - x) / k))
+            cfg.hud_h = math.max(auto_h, math.floor((my - hud_resize.grab[2] - y) / k))
         elseif hud_resize ~= nil then
             hud_resize = nil
             save_config(ctx)
