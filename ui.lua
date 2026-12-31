@@ -13,6 +13,36 @@ local S = T.S
 local kit = T.kit
 
 local TITLE_H = 44
+local drag_grab = nil
+local resize_grab = nil
+local pending_size = nil
+
+local function been_resized(flags)
+    -- kit.WINDOW_FLAGS includes NoResize (2); remove only that bit so the panel can also be dragged bigger/smaller.
+    if math.floor(flags / 2) % 2 == 1 then return flags - 2 end
+    return flags
+end
+
+local function draw_resize_corner(dl, x, y, ww, wh)
+    local g = S(18)
+    local hovered, _, active = kit.hit('##kc_resize', x + ww - g, y + wh - g, g, g)
+    if active then
+        local mx, my = imgui.GetMousePos()
+        resize_grab = resize_grab or { x + ww - mx, y + wh - my }
+        pending_size = {
+            math.floor(math.max(S(520), mx + resize_grab[1] - x) + 0.5),
+            math.floor(math.max(S(420), my + resize_grab[2] - y) + 0.5),
+        }
+    else
+        resize_grab = nil
+    end
+    if hovered or active then imgui.SetMouseCursor(6) end
+    local right, bottom = x + ww - S(5), y + wh - S(5)
+    local colour = kit.u32((hovered or active) and P.accent or P.dim)
+    for _, k in ipairs({ 4, 8, 12 }) do
+        dl:AddLine({ right - S(k), bottom }, { right, bottom - S(k) }, colour, math.max(1, S(1.25)))
+    end
+end
 
 local WIDGET_DEFS = {
     { key = 'session', label = 'Session kills' },
@@ -248,6 +278,16 @@ local function draw_frame(ctx)
     local title_size = S((kit.BODY or 15) + 3)
     kit.text_mid(dl, title_x, y + S(21), 'KILLCOUNT', P.text, title_font, title_size)
 
+    -- the title line (left of the buttons) drags the window
+    local _, _, drag_active = kit.hit('##kc_drag', x, y, math.max(1, ww - S(70)), S(TITLE_H))
+    if drag_active then
+        local mx, my = imgui.GetMousePos()
+        drag_grab = drag_grab or { mx - x, my - y }
+        imgui.SetWindowPos({ mx - drag_grab[1], my - drag_grab[2] }, 0)
+    else
+        drag_grab = nil
+    end
+
     -- title-bar buttons, right to left: close and minimize-to-widget
     local title_y = y + S(11)
     local close_bx = x + ww - S(32)
@@ -293,6 +333,7 @@ local function draw_frame(ctx)
         imgui.PopFont()
     end
     imgui.EndChild()
+    draw_resize_corner(dl, x, y, ww, wh)
 end
 
 function UI.toggle_main()
@@ -353,11 +394,14 @@ function UI.draw_main(ctx)
     local cfg = ctx.config.data
     UI.open[1] = cfg.main_open == true
     if UI.open[1] then
-        local flags = kit.WINDOW_FLAGS or (1 + 2 + 8 + 16 + 32 + 128 + T.NO_NAV)
-        -- kit.WINDOW_FLAGS includes NoResize (2); remove only that bit so the panel can be dragged bigger/smaller.
-        if math.floor(flags / 2) % 2 == 1 then flags = flags - 2 end
+        local flags = been_resized(kit.WINDOW_FLAGS or (1 + 2 + 8 + 16 + 32 + 128 + T.NO_NAV))
         imgui.SetNextWindowSizeConstraints({ S(520), S(420) }, { S(1200), S(940) })
-        imgui.SetNextWindowSize({ S(680), S(620) }, 4)
+        if pending_size ~= nil then
+            imgui.SetNextWindowSize(pending_size, 0)
+            pending_size = nil
+        else
+            imgui.SetNextWindowSize({ S(680), S(620) }, 4)
+        end
         T.push({ 0, 0 }, P.bg)
         if imgui.Begin('KillCount###killcount', UI.open, flags) then
             draw_frame(ctx)
