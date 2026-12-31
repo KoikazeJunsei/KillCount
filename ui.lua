@@ -108,7 +108,7 @@ local function draw_widget_chooser(ctx)
         checkbox_widget(ctx, def.key, def.label)
     end
     local kv = { cfg.roe_kill_only ~= false }
-    if imgui.Checkbox('RoE widget: kill / WS-use objectives only##kc_roe_kill_only', kv) then
+    if imgui.Checkbox('RoE widget: kill / WS-use + timed challenges##kc_roe_kill_only', kv) then
         cfg.roe_kill_only = kv[1] == true
         save_config(ctx)
     end
@@ -493,7 +493,8 @@ function UI.draw_hud(ctx)
         if w.roe then
             local roe = ctx.roe
             local kill_only = cfg.roe_kill_only ~= false
-            local list = kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active
+            local list = (roe.hud_active and roe.hud_active(kill_only))
+                or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
             if #list == 0 then
                 if kill_only and #roe.active > 0 then
                     imgui.TextColored(P.dim, ('RoE: no kill objectives (%d other active)'):format(#roe.active))
@@ -501,11 +502,17 @@ function UI.draw_hud(ctx)
                     imgui.TextColored(P.dim, 'RoE: none')
                 end
             else
-                imgui.Text(('RoE: %d %sactive'):format(#list, kill_only and 'kill ' or ''))
+                local challenges = 0
+                for _, o in ipairs(list) do
+                    if roe.is_challenge and roe.is_challenge(o.id) then challenges = challenges + 1 end
+                end
+                imgui.Text(('RoE: %d active%s'):format(#list,
+                    challenges > 0 and (' (%d challenge%s)'):format(challenges, challenges == 1 and '' or 's') or ''))
                 for i, o in ipairs(list) do
                     if i > 4 then break end
                     local name, target = roe.info(o.id)
-                    imgui.Text(('  %s %d%s'):format(name, o.p or 0, target > 0 and ('/' .. target) or ''))
+                    local tag = (roe.is_challenge and roe.is_challenge(o.id)) and '[challenge] ' or ''
+                    imgui.Text(('  %s%s %d%s'):format(tag, name, o.p or 0, target > 0 and ('/' .. target) or ''))
                 end
                 if #list > 4 then
                     imgui.TextColored(P.dim, ('  +%d more'):format(#list - 4))

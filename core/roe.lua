@@ -11,6 +11,7 @@ local Roe = {
     data = nil,
     data_ok = false,
     kill_set = nil,
+    challenge_set = nil,
     updated_at = 0,
 }
 
@@ -65,6 +66,43 @@ function Roe.kill_active()
     local out = {}
     for _, o in ipairs(Roe.active) do
         if Roe.is_kill(o.id) then out[#out + 1] = o end
+    end
+    return out
+end
+
+-- Timed RoE challenges (server flags include "timed": Magic/Physical Damage Kills, Vanquish Arcana, etc.). These
+-- rotate, so the widget always keeps active ones even when the regular RoE list is filtered to kill objectives.
+function Roe.load_challenges()
+    if Roe.challenge_set ~= nil then return Roe.challenge_set end
+    local path = addon.path .. '/data/roe_challenge.lua'
+    local ok, ids = pcall(dofile, path)
+    local set = {}
+    if ok and type(ids) == 'table' then
+        for _, id in ipairs(ids) do
+            local n = tonumber(id)
+            if n then set[n] = true end
+        end
+    else
+        vana.log('KillCount: roe challenge data not read: ' .. tostring(ids))
+    end
+    Roe.challenge_set = set
+    return set
+end
+
+function Roe.is_challenge(id)
+    local n = tonumber(id)
+    if not n then return false end
+    return Roe.load_challenges()[n] == true
+end
+
+-- Entries the HUD should show. With kill_only, include kill/WS-use objectives plus every active timed challenge;
+-- with kill_only off, show every active RoE record.
+function Roe.hud_active(kill_only)
+    local out = {}
+    for _, o in ipairs(Roe.active) do
+        if (not kill_only) or Roe.is_kill(o.id) or Roe.is_challenge(o.id) then
+            out[#out + 1] = o
+        end
     end
     return out
 end
