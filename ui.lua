@@ -1,4 +1,5 @@
 -- KillCount: main window and the selectable on-screen widget.
+-- Styled with VanaCore's own /vana palette and shapes (theme.lua loads vana\\draw.lua).
 
 local UI = {
     open = { true },
@@ -6,6 +7,12 @@ local UI = {
 }
 
 local imgui = vana.imgui
+local T = require('theme')
+local P = T.P
+local S = T.S
+local kit = T.kit
+
+local TITLE_H = 44
 
 local WIDGET_DEFS = {
     { key = 'session', label = 'Session kills' },
@@ -36,28 +43,35 @@ end
 
 local function tab_button(ctx, idx, label)
     local cfg = cfg_of(ctx)
-    local text = (cfg.tab == idx and '> ' or '') .. label .. '##kc_tab_' .. idx
-    if imgui.Button(text) then
+    local active = (tonumber(cfg.tab) or 1) == idx
+    imgui.PushStyleColor(21, T.rgba(active and P.accent_bg or P.well))
+    imgui.PushStyleColor(22, T.rgba(P.hover))
+    imgui.PushStyleColor(23, T.rgba(P.accent_lo))
+    imgui.PushStyleColor(0, T.rgba(active and P.accent2 or P.text2))
+    imgui.PushStyleVar(kit.VAR.FrameRounding, S(14))
+    local clicked = imgui.Button(label .. '##kc_tab_' .. idx, { S(112), S(28) })
+    imgui.PopStyleVar(1)
+    imgui.PopStyleColor(4)
+    if clicked then
         cfg.tab = idx
         UI.reset_armed = false
         save_config(ctx)
     end
-    imgui.SameLine()
+    imgui.SameLine(0, S(6))
 end
 
 local function draw_widget_chooser(ctx)
     local cfg = cfg_of(ctx)
-    imgui.Separator()
-    imgui.Text('On-screen widget')
+    imgui.TextColored(P.accent2, 'ON-SCREEN WIDGET')
     local hv = { cfg.hud == true }
     if imgui.Checkbox('Show on-screen widget##kc_hud_on', hv) then
         cfg.hud = hv[1] == true
         save_config(ctx)
     end
-    imgui.Text('Display:')
+    imgui.TextColored(P.dim, 'Display:')
     for i, def in ipairs(WIDGET_DEFS) do
         checkbox_widget(ctx, def.key, def.label)
-        if i % 3 ~= 0 and i ~= #WIDGET_DEFS then imgui.SameLine(180) end
+        if i % 3 ~= 0 and i ~= #WIDGET_DEFS then imgui.SameLine(S(176)) end
     end
     imgui.Separator()
 end
@@ -66,43 +80,45 @@ local function draw_kills_tab(ctx)
     local kills = ctx.kills
     local d = kills.data()
     if not d then
-        imgui.Text('Waiting for a character...')
+        imgui.TextColored(P.dim, 'Waiting for a character...')
         return
     end
     local t = kills.today()
     local totals = d.totals or {}
     local sess = kills.session
-    imgui.Text(('Character: %s'):format(kills.current_name or '?'))
-    imgui.Text(('Kills   today %d   session %d   all time %d'):format(t.kills or 0, sess.kills or 0, totals.kills or 0))
-    imgui.Text(('Claimed today %d   session %d   all time %d'):format(t.claimed or 0, sess.claimed or 0, totals.claimed or 0))
-    imgui.Text(('NMs     today %d   session %d   all time %d'):format(t.nm or 0, sess.nm or 0, totals.nm or 0))
+    imgui.TextColored(P.accent2, 'CHARACTER')
+    imgui.SameLine()
+    imgui.TextColored(P.text, kills.current_name or '?')
+    imgui.TextColored(P.text2, ('Kills   today %d   session %d   all time %d'):format(t.kills or 0, sess.kills or 0, totals.kills or 0))
+    imgui.TextColored(P.text2, ('Claimed today %d   session %d   all time %d'):format(t.claimed or 0, sess.claimed or 0, totals.claimed or 0))
+    imgui.TextColored(P.text2, ('NMs     today %d   session %d   all time %d'):format(t.nm or 0, sess.nm or 0, totals.nm or 0))
     if kills.log_err then
-        imgui.Text('Log: ' .. tostring(kills.log_err))
+        imgui.TextColored(P.rose, 'Log: ' .. tostring(kills.log_err))
     elseif kills.log_ok then
-        imgui.Text('Log: reading server/log/kill_log.jsonl')
+        imgui.TextColored(P.dim, 'Log: reading server/log/kill_log.jsonl')
     else
-        imgui.Text('Log: waiting...')
+        imgui.TextColored(P.dim, 'Log: waiting...')
     end
 
     imgui.Separator()
-    imgui.Text('Top zones')
+    imgui.TextColored(P.accent2, 'TOP ZONES')
     local zones = kills.top_zones(6)
-    if #zones == 0 then imgui.Text('  (no kills yet)') end
+    if #zones == 0 then imgui.TextColored(P.dim, '  (no kills yet)') end
     for _, row in ipairs(zones) do
         imgui.Text(('  %-22s %d  (%d NM)'):format(kills.zone_name(row.zone), row.kills, row.nm or 0))
     end
 
     imgui.Separator()
-    imgui.Text('Top monsters')
+    imgui.TextColored(P.accent2, 'TOP MONSTERS')
     local mobs = kills.top_mobs(8)
-    if #mobs == 0 then imgui.Text('  (no kills yet)') end
+    if #mobs == 0 then imgui.TextColored(P.dim, '  (no kills yet)') end
     for _, row in ipairs(mobs) do
         imgui.Text(('  %-24s %d  %s'):format(kills.mob_name(row.name), row.kills, kills.zone_name(row.zone)))
     end
 
     imgui.Separator()
-    imgui.Text('Recent kills (this session)')
-    if #kills.recent == 0 then imgui.Text('  (none)') end
+    imgui.TextColored(P.accent2, 'RECENT KILLS (THIS SESSION)')
+    if #kills.recent == 0 then imgui.TextColored(P.dim, '  (none)') end
     local shown = math.min(#kills.recent, 10)
     for i = 1, shown do
         local r = kills.recent[i]
@@ -112,10 +128,15 @@ local function draw_kills_tab(ctx)
 
     imgui.Separator()
     if UI.reset_armed then
+        imgui.PushStyleColor(21, T.rgba(P.rose, 0.22))
+        imgui.PushStyleColor(22, T.rgba(P.rose, 0.34))
+        imgui.PushStyleColor(23, T.rgba(P.rose, 0.45))
+        imgui.PushStyleColor(0, T.rgba(P.rose))
         if imgui.Button('Click again to reset ALL counts') then
             kills.reset()
             UI.reset_armed = false
         end
+        imgui.PopStyleColor(4)
     else
         if imgui.Button('Reset counts') then UI.reset_armed = true end
     end
@@ -125,48 +146,51 @@ end
 
 local function draw_regime_tab(ctx)
     local r = ctx.regime
+    imgui.TextColored(P.accent2, 'TRAINING REGIME')
     if not r.is_active() then
-        imgui.Text('No active FoV / GoV training regime.')
-        imgui.Text('Read a Field Manual or Grounds Tome page to start tracking.')
+        imgui.TextColored(P.dim, 'No active FoV / GoV training regime.')
+        imgui.TextColored(P.dim, 'Read a Field Manual or Grounds Tome page to start tracking.')
         return
     end
-    if r.complete then imgui.Text('Training regime COMPLETE!') end
-    if r.area then imgui.Text('Area: ' .. tostring(r.area)) end
-    if r.level_range then imgui.Text('Level range: ' .. tostring(r.level_range)) end
+    if r.complete then imgui.TextColored(P.green, 'Training regime COMPLETE!') end
+    if r.area then imgui.TextColored(P.text, 'Area: ' .. tostring(r.area)) end
+    if r.level_range then imgui.TextColored(P.text2, 'Level range: ' .. tostring(r.level_range)) end
     imgui.Separator()
     if #r.enemies == 0 then
         if r.last_progress then
-            imgui.Text(('Defeated targets: %d / %d'):format(r.last_progress.current or 0, r.last_progress.total or 0))
-            imgui.ProgressBar(r.last_progress.total > 0 and math.min(1, r.last_progress.current / r.last_progress.total) or 0, { -1, 8 }, '')
+            imgui.TextColored(P.text, ('Defeated targets: %d / %d'):format(r.last_progress.current or 0, r.last_progress.total or 0))
+            T.bar(r.last_progress.total > 0 and (r.last_progress.current / r.last_progress.total) or 0, S(8))
         else
-            imgui.Text('Waiting for the page\'s enemy list...')
+            imgui.TextColored(P.dim, "Waiting for the page's enemy list...")
         end
         return
     end
     for _, e in ipairs(r.enemies) do
-        local frac = (e.total and e.total > 0) and math.min(1, (e.killed or 0) / e.total) or 0
-        imgui.Text(('%s   %d / %d'):format(e.name, e.killed or 0, e.total or 0))
-        imgui.ProgressBar(frac, { -1, 8 }, '')
+        local frac = (e.total and e.total > 0) and ((e.killed or 0) / e.total) or 0
+        imgui.TextColored(P.text, ('%s   %d / %d'):format(e.name, e.killed or 0, e.total or 0))
+        T.bar(frac, S(8))
     end
 end
 
 local function draw_roe_tab(ctx)
     local roe = ctx.roe
+    imgui.TextColored(P.accent2, 'RECORDS OF EMINENCE')
     if #roe.active == 0 then
-        imgui.Text('No active Records of Eminence objectives.')
-        imgui.Text('Waiting for the Eminence Update packet (0x111).')
+        imgui.TextColored(P.dim, 'No active Records of Eminence objectives.')
+        imgui.TextColored(P.dim, 'Waiting for the Eminence Update packet (0x111).')
         return
     end
-    imgui.Text(('Active objectives: %d'):format(#roe.active))
+    imgui.TextColored(P.text2, ('Active objectives: %d'):format(#roe.active))
     imgui.Separator()
     for _, o in ipairs(roe.active) do
         local name, target = roe.info(o.id)
         local done = roe.is_done(o.id)
         local p = o.p or 0
         local suffix = target > 0 and (' / ' .. target) or ''
-        imgui.Text(('%s%s   %d%s'):format(name, done and ' [done]' or '', p, suffix))
+        local colour = done and P.green or P.text
+        imgui.TextColored(colour, ('%s%s   %d%s'):format(name, done and ' [done]' or '', p, suffix))
         if target > 0 then
-            imgui.ProgressBar(math.min(1, p / target), { -1, 6 }, '')
+            T.bar(math.min(1, p / target), S(6))
         end
     end
 end
@@ -181,16 +205,80 @@ local function draw_hunt_tab(ctx)
     else
         status = 'no hunt active'
     end
-    imgui.Text('Status: ' .. status)
+    imgui.TextColored(P.accent2, 'HUNT REGISTRY')
+    imgui.TextColored(h.active and (h.target_ready and P.green or P.accent2) or P.dim, 'Status: ' .. status)
     if h.target then
-        imgui.Text('Target: ' .. ctx.kills.mob_name(h.target))
+        imgui.TextColored(P.text, 'Target: ' .. ctx.kills.mob_name(h.target))
     elseif h.last_target then
-        imgui.Text('Last target: ' .. ctx.kills.mob_name(h.last_target))
+        imgui.TextColored(P.text2, 'Last target: ' .. ctx.kills.mob_name(h.last_target))
     end
-    imgui.Text(('Hunts recorded this session: %d'):format(h.recorded or 0))
+    imgui.TextColored(P.text2, ('Hunts recorded this session: %d'):format(h.recorded or 0))
     imgui.Separator()
-    imgui.Text('Hunt acceptance and completion are read from the chat log;')
-    imgui.Text('the target is matched from the kill ledger when the target falls.')
+    imgui.TextColored(P.dim, 'Hunt acceptance and completion are read from the chat log;')
+    imgui.TextColored(P.dim, 'the target is matched from the kill ledger when the target falls.')
+end
+
+-- The frameless /vana-style frame: shadow, page, dark side-coloured title line with the icon, name, subtitle and X,
+-- a hairline, then a scrolling body child holding the ordinary controls in the same palette.
+local function draw_frame(ctx)
+    local x, y = imgui.GetWindowPos()
+    local ww, wh = imgui.GetWindowWidth(), imgui.GetWindowHeight()
+    local dl = imgui.GetWindowDrawList()
+    local r = S(6)
+    local fonts = T.fonts or kit.fonts or {}
+    local text_font = fonts.text or imgui.GetFont()
+    local title_font = fonts.bold_italic or fonts.semi or text_font
+
+    T.fill(dl, x - 1, y, ww + 2, wh + 2, '#000000', r + 1, 0, 0.35)
+    T.fill(dl, x, y, ww, wh, P.bg, r)
+    T.fill(dl, x, y, ww, S(TITLE_H), P.side, r, T.CORNERS.top)
+    T.fill(dl, x, y + S(TITLE_H) - 1, ww, 1, P.line)
+    T.outline(dl, x, y, ww, wh, P.border, r)
+
+    -- small geometric mark instead of a font icon, so the title works regardless of the icon font
+    T.fill(dl, x + S(16), y + S(13), S(18), S(18), P.accent_bg, S(4))
+    T.fill(dl, x + S(21), y + S(17), S(3), S(7), P.accent, S(1.5))
+    T.fill(dl, x + S(26), y + S(19), S(3), S(5), P.accent2, S(1.5))
+
+    local title_x = x + S(42)
+    local title_size = S((kit.BODY or 15) + 3)
+    kit.text_mid(dl, title_x, y + S(21), 'KILLCOUNT', P.text, title_font, title_size)
+    local tw = kit.measure and kit.measure('KILLCOUNT', title_font, title_size) or S(110)
+    kit.text_mid(dl, title_x + tw + S(12), y + S(22), 'kill ledger & objectives', P.dim, text_font, S((kit.SMALL or 13) - 1))
+
+    -- close button: a quiet x at the right of the title line, lit rose under the mouse
+    local bx, by = x + ww - S(32), y + S(11)
+    local hovered, clicked = kit.hit('##kc_close', bx, by, S(22), S(22))
+    if hovered then T.fill(dl, bx, by, S(22), S(22), P.hover, S(4)) end
+    local cx, cy = bx + S(11), by + S(11)
+    local xcol = hovered and P.rose or P.dim
+    dl:AddLine({ cx - S(4), cy - S(4) }, { cx + S(4), cy + S(4) }, kit.u32(xcol), math.max(1, S(1.4)))
+    dl:AddLine({ cx - S(4), cy + S(4) }, { cx + S(4), cy - S(4) }, kit.u32(xcol), math.max(1, S(1.4)))
+    if clicked then
+        UI.set_visible(false)
+        return
+    end
+
+    local lx, ly = x + S(16), y + S(TITLE_H) + S(2)
+    local bw, bh = ww - S(32), wh - S(TITLE_H) - S(16)
+    imgui.SetCursorScreenPos({ lx, ly })
+    if imgui.BeginChild('##kc_body', { bw, bh }, 0, T.NO_NAV) then
+        imgui.PushFont(text_font, S(kit.BODY or 15))
+        local cfg = cfg_of(ctx)
+        draw_widget_chooser(ctx)
+        tab_button(ctx, 1, 'Kills')
+        tab_button(ctx, 2, 'FoV / GoV')
+        tab_button(ctx, 3, 'RoE')
+        tab_button(ctx, 4, 'Hunt')
+        imgui.NewLine()
+        local tab = tonumber(cfg.tab) or 1
+        if tab == 2 then draw_regime_tab(ctx)
+        elseif tab == 3 then draw_roe_tab(ctx)
+        elseif tab == 4 then draw_hunt_tab(ctx)
+        else draw_kills_tab(ctx) end
+        imgui.PopFont()
+    end
+    imgui.EndChild()
 end
 
 function UI.toggle_main()
@@ -221,24 +309,18 @@ end
 function UI.draw_main(ctx)
     UI.ctx = ctx
     if not imgui then return end
+    if not T.ensure() then return end
     local cfg = ctx.config.data
     UI.open[1] = cfg.main_open == true
     if UI.open[1] then
-        imgui.SetNextWindowSize({ 580, 470 }, 4)
-        if imgui.Begin('KillCount###killcount', UI.open) then
-            draw_widget_chooser(ctx)
-            tab_button(ctx, 1, 'Kills')
-            tab_button(ctx, 2, 'FoV / GoV')
-            tab_button(ctx, 3, 'RoE')
-            tab_button(ctx, 4, 'Hunt')
-            imgui.NewLine()
-            local tab = tonumber(cfg.tab) or 1
-            if tab == 2 then draw_regime_tab(ctx)
-            elseif tab == 3 then draw_roe_tab(ctx)
-            elseif tab == 4 then draw_hunt_tab(ctx)
-            else draw_kills_tab(ctx) end
+        local flags = kit.WINDOW_FLAGS or (1 + 2 + 8 + 16 + 32 + 128 + T.NO_NAV)
+        imgui.SetNextWindowSize({ S(680), S(620) }, 4)
+        T.push({ 0, 0 }, P.bg)
+        if imgui.Begin('KillCount###killcount', UI.open, flags) then
+            draw_frame(ctx)
         end
         imgui.End()
+        T.pop()
     end
     local now_open = UI.open[1] == true
     if now_open ~= (cfg.main_open == true) then
@@ -249,6 +331,7 @@ end
 
 function UI.draw_hud(ctx)
     if not imgui then return end
+    if not T.ensure() then return end
     local cfg = ctx.config.data
     if not cfg.hud then return end
     local w = cfg.widget or {}
@@ -258,9 +341,15 @@ function UI.draw_hud(ctx)
     end
     if not any then return end
 
+    local fonts = T.fonts or kit.fonts or {}
+    local text_font = fonts.text or imgui.GetFont()
     local keep = { true }
-    imgui.SetNextWindowPos({ 24, 120 }, 4)
+    imgui.SetNextWindowPos({ S(24), S(120) }, 4)
+    T.push({ S(12), S(10) }, P.side)
     if imgui.Begin('KillCount Widget###killcount_hud', keep, 1 + 2 + 64) then
+        imgui.PushFont(text_font, S(kit.BODY or 15))
+        imgui.TextColored(P.accent2, 'KILLCOUNT')
+        imgui.Separator()
         local kills = ctx.kills
         local t = kills.today()
         local d = kills.data()
@@ -292,7 +381,7 @@ function UI.draw_hud(ctx)
         if w.regime then
             local r = ctx.regime
             if r.is_active() then
-                imgui.Text(('FoV/GoV: %s%s'):format(r.area or 'active', r.complete and '  COMPLETE' or ''))
+                imgui.TextColored(P.text, ('FoV/GoV: %s%s'):format(r.area or 'active', r.complete and '  COMPLETE' or ''))
                 if #r.enemies == 0 and r.last_progress then
                     imgui.Text(('  targets %d/%d'):format(r.last_progress.current or 0, r.last_progress.total or 0))
                 end
@@ -301,13 +390,13 @@ function UI.draw_hud(ctx)
                     imgui.Text(('  %s %d/%d'):format(e.name, e.killed or 0, e.total or 0))
                 end
             else
-                imgui.Text('FoV/GoV: none')
+                imgui.TextColored(P.dim, 'FoV/GoV: none')
             end
         end
         if w.roe then
             local roe = ctx.roe
             if #roe.active == 0 then
-                imgui.Text('RoE: none')
+                imgui.TextColored(P.dim, 'RoE: none')
             else
                 imgui.Text(('RoE: %d active'):format(#roe.active))
                 for i, o in ipairs(roe.active) do
@@ -320,15 +409,17 @@ function UI.draw_hud(ctx)
         if w.hunt then
             local h = ctx.hunt
             if h.active and h.target_ready then
-                imgui.Text(('Hunt: turn in%s'):format(h.target and (' - ' .. kills.mob_name(h.target)) or ''))
+                imgui.TextColored(P.green, ('Hunt: turn in%s'):format(h.target and (' - ' .. kills.mob_name(h.target)) or ''))
             elseif h.active then
-                imgui.Text('Hunt: active')
+                imgui.TextColored(P.accent2, 'Hunt: active')
             else
-                imgui.Text('Hunt: none')
+                imgui.TextColored(P.dim, 'Hunt: none')
             end
         end
+        imgui.PopFont()
     end
     imgui.End()
+    T.pop()
 end
 
 return UI
