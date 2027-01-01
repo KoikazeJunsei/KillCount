@@ -406,6 +406,49 @@ local function draw_regime_tab(ctx)
     end
 end
 
+local function pin_button(id, pinned)
+    local fa = T.kit.fa or T.fa
+    local icon = (fa and fa('pin')) or (pinned and '@' or '+')
+    local font = (T.fonts and T.fonts.icons) or imgui.GetFont()
+    imgui.PushStyleColor(0, T.rgba(pinned and P.accent2 or P.dim))
+    imgui.PushFont(font, S(12))
+    local clicked = imgui.Button(icon .. '##kc_pin_' .. tostring(id), { S(24), S(22) })
+    imgui.PopFont()
+    imgui.PopStyleColor(1)
+    return clicked
+end
+
+local function roe_pin_state(ctx, o)
+    local cfg = cfg_of(ctx)
+    local roe = ctx.roe
+    if roe.is_challenge and roe.is_challenge(o.id) then
+        return cfg.widget.challenge ~= false
+    end
+    if roe.is_ws and roe.is_ws(o.id) then
+        return cfg.widget.ws ~= false
+    end
+    local hidden = cfg.roe_hidden or {}
+    return not hidden[tostring(o.id)] and not hidden[o.id]
+end
+
+local function toggle_roe_pin(ctx, o)
+    local cfg = cfg_of(ctx)
+    local roe = ctx.roe
+    if roe.is_challenge and roe.is_challenge(o.id) then
+        cfg.widget.challenge = not (cfg.widget.challenge ~= false)
+    elseif roe.is_ws and roe.is_ws(o.id) then
+        cfg.widget.ws = not (cfg.widget.ws ~= false)
+    else
+        cfg.roe_hidden = cfg.roe_hidden or {}
+        local k = tostring(o.id)
+        local is_hidden = cfg.roe_hidden[k] or cfg.roe_hidden[o.id]
+        cfg.roe_hidden[k] = nil
+        cfg.roe_hidden[o.id] = nil
+        if not is_hidden then cfg.roe_hidden[k] = true end
+    end
+    save_config(ctx)
+end
+
 local function draw_roe_tab(ctx)
     local roe = ctx.roe
     imgui.TextColored(P.accent2, 'RECORDS OF EMINENCE')
@@ -415,6 +458,7 @@ local function draw_roe_tab(ctx)
         return
     end
     imgui.TextColored(P.text2, ('Active objectives: %d'):format(#roe.active))
+    imgui.TextColored(P.dim, 'Pin an entry to show it in the on-screen widget; unpin to hide it.')
     imgui.Separator()
     for _, o in ipairs(roe.active) do
         local name, target = roe.info(o.id)
@@ -422,6 +466,10 @@ local function draw_roe_tab(ctx)
         local p = o.p or 0
         local suffix = target > 0 and (' / ' .. target) or ''
         local colour = done and P.green or P.text
+        if pin_button('roe_' .. tostring(o.id), roe_pin_state(ctx, o)) then
+            toggle_roe_pin(ctx, o)
+        end
+        imgui.SameLine(0, S(6))
         imgui.TextColored(colour, ('%s%s   %d%s'):format(name, done and ' [done]' or '', p, suffix))
         if target > 0 then
             T.bar(math.min(1, p / target), S(6))
