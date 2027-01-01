@@ -22,6 +22,7 @@ local Store = require('core.store')
 local Kills = require('core.kills')
 local Regime = require('core.regime')
 local Roe = require('core.roe')
+local Magian = require('core.magian')
 local Hunt = require('core.hunt')
 local UI = require('ui')
 
@@ -41,6 +42,7 @@ local ctx = {
     kills = Kills,
     regime = Regime,
     roe = Roe,
+    magian = Magian,
     hunt = Hunt,
 }
 UI.ctx = ctx
@@ -64,6 +66,23 @@ local function sync_roe_blocking(cb)
     end
     if cb then pcall(cb, false, err) end
     return false, err
+end
+
+local function sync_magian(cb)
+    local ok, started, why = pcall(Magian.sync_from_db_async, function(done, detail)
+        if not done and detail ~= 'not logged in' then
+            vana.log('KillCount: Magian sync: ' .. tostring(detail))
+        end
+        if cb then pcall(cb, done, detail) end
+    end)
+    if not ok then
+        vana.log('KillCount: Magian sync error: ' .. tostring(started))
+        return false, started
+    end
+    if not started and why ~= 'not logged in' then
+        vana.log('KillCount: Magian sync: ' .. tostring(why))
+    end
+    return started, why
 end
 
 local function sync_roe(cb)
@@ -140,6 +159,7 @@ vana.on('load', function()
     Store.ensure_stats()
     UI.open[1] = Store.config.data.main_open == true
     sync_roe_blocking()
+    sync_magian()
 end)
 
 vana.on('login', function()
@@ -148,7 +168,9 @@ vana.on('login', function()
     Kills.on_character_changed()
     Regime.reset()
     Roe.reset()
+    Magian.reset()
     sync_roe_blocking()
+    sync_magian()
     Hunt.reset()
     Kills.poll(true)
 end)
@@ -158,6 +180,7 @@ vana.on('logout', function()
     Kills.reset_session()
     Regime.reset()
     Roe.reset()
+    Magian.reset()
     Hunt.reset()
 end)
 
@@ -204,6 +227,7 @@ vana.on('present', function()
     end
     if now - last_roe_poll >= 30 then
         sync_roe()
+        sync_magian()
     end
     UI.draw_main(ctx)
     UI.draw_hud(ctx)
@@ -301,6 +325,13 @@ vana.on('command', function(e)
         else
             print('KillCount: RoE refresh failed: ' .. tostring(detail))
         end
+        sync_magian(function(mdone, mdetail)
+            if mdone then
+                print(('KillCount: Magian refreshed (%d active)'):format(#Magian.active))
+            elseif mdetail ~= 'not logged in' then
+                print('KillCount: Magian refresh failed: ' .. tostring(mdetail))
+            end
+        end)
     elseif sub == 'reset' then
         Kills.reset()
         print('KillCount: counts cleared for ' .. tostring(Kills.current_name or 'this character'))

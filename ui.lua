@@ -58,6 +58,10 @@ local WIDGET_DEFS = {
     { key = 'roe',     label = 'RoE progress' },
     { key = 'challenge', label = 'RoE Challenge' }, 
     { key = 'ws',      label = 'WS Quests' },
+    { key = 'magian',  label = 'Magian trials' },
+    { key = 'quests',  label = 'Quests (coming soon)' },
+    { key = 'endgame', label = 'Endgame (coming soon)' },
+    { key = 'custom',  label = 'Custom counters (coming soon)' },
     { key = 'hunt',    label = 'Hunt Registry' },
 }
 
@@ -616,6 +620,36 @@ local function hud_entries(ctx, cfg)
                 add(tostring(name):upper(), nil, progress, 'ws', nil, title_color)
             end
         end
+    end
+
+    -- 3b. Magian trials (active slots from char_vars)
+    if w.magian then
+        section('magian', 'MAGIAN')
+        local m = ctx.magian
+        local list = (m and m.active) or {}
+        if #list == 0 then
+            add('NONE', 'none', nil, 'magian', nil, muted_color)
+        else
+            for _, o in ipairs(list) do
+                local name, target = m.info(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'magian', nil, title_color)
+            end
+        end
+    end
+
+    -- Category slots for the wider tracker set; they are wired when their data providers land.
+    if w.quests then
+        section('quests', 'QUESTS')
+        add('COMING SOON', 'not tracked yet', nil, 'quests', nil, muted_color)
+    end
+    if w.endgame then
+        section('endgame', 'ENDGAME')
+        add('COMING SOON', 'not tracked yet', nil, 'endgame', nil, muted_color)
+    end
+    if w.custom then
+        section('custom', 'CUSTOM')
+        add('COMING SOON', 'not tracked yet', nil, 'custom', nil, muted_color)
     end
 
     -- 4. FoV / GoV training regime
