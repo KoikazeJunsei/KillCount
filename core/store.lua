@@ -28,6 +28,10 @@ Store.DEFAULT_CONFIG = {
     hud_h = 0,
     roe_hidden = {},
     minimized = false,
+    widget_order = {
+        'challenge', 'roe', 'ws', 'magian', 'quests', 'endgame', 'custom',
+        'regime', 'hunt', 'session', 'today', 'total', 'zone', 'last', 'nm',
+    },
     widget = {
         session = true,
         today = true,
@@ -115,6 +119,29 @@ function Store.ensure_config()
             cfg.data.widget[key] = Store.DEFAULT_CONFIG.widget[key]
         end
     end
+    -- Keep the drag-reorder list valid: drop unknown/duplicate keys, append newly added widgets.
+    local valid, seen, order = {}, {}, {}
+    for _, key in ipairs(Store.WIDGETS) do valid[key] = true end
+    local saved = type(cfg.data.widget_order) == 'table' and cfg.data.widget_order or {}
+    for _, key in ipairs(saved) do
+        if valid[key] and not seen[key] then
+            seen[key] = true
+            order[#order + 1] = key
+        end
+    end
+    for _, key in ipairs(Store.DEFAULT_CONFIG.widget_order) do
+        if valid[key] and not seen[key] then
+            seen[key] = true
+            order[#order + 1] = key
+        end
+    end
+    for _, key in ipairs(Store.WIDGETS) do
+        if not seen[key] then
+            seen[key] = true
+            order[#order + 1] = key
+        end
+    end
+    cfg.data.widget_order = order
     if cfg.data.main_open == nil then cfg.data.main_open = true end
     if cfg.data.hud == nil then cfg.data.hud = true end
     if cfg.data.roe_kill_only == nil then cfg.data.roe_kill_only = true end

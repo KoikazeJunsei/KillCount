@@ -65,9 +65,44 @@ local WIDGET_DEFS = {
     { key = 'hunt',    label = 'Hunt Registry' },
 }
 
+local WIDGET_ORDER_DEFAULT = {
+    'challenge', 'roe', 'ws', 'magian', 'quests', 'endgame', 'custom',
+    'regime', 'hunt', 'session', 'today', 'total', 'zone', 'last', 'nm',
+}
+
+local WIDGET_BY_KEY = {}
+for _, def in ipairs(WIDGET_DEFS) do WIDGET_BY_KEY[def.key] = def end
+
+local save_config
+
 local function cfg_of(ctx) return ctx.config.data end
 
-local function save_config(ctx)
+local function widget_order(cfg)
+    local order = cfg.widget_order
+    if type(order) ~= 'table' or #order == 0 then
+        order = {}
+        for i, key in ipairs(WIDGET_ORDER_DEFAULT) do order[i] = key end
+        cfg.widget_order = order
+    end
+    return order
+end
+
+local function move_widget_order(ctx, key, delta)
+    local cfg = cfg_of(ctx)
+    local order = widget_order(cfg)
+    local from = nil
+    for i, k in ipairs(order) do
+        if k == key then from = i break end
+    end
+    if not from then return end
+    local to = from + delta
+    if to < 1 or to > #order then return end
+    table.remove(order, from)
+    table.insert(order, to, key)
+    save_config(ctx)
+end
+
+save_config = function(ctx)
     pcall(function() ctx.config:save() end)
 end
 
@@ -150,6 +185,20 @@ local function list_tab_button(ctx, idx, label)
     imgui.SameLine(0, S(6))
 end
 
+local function widget_arrow_button(ctx, key, dir, enabled)
+    local fa = T.kit.fa or T.fa
+    local icon = (fa and fa(dir == 'up' and 'up' or 'down')) or (dir == 'up' and '^' or 'v')
+    local font = (T.fonts and T.fonts.icons) or imgui.GetFont()
+    imgui.BeginDisabled(not enabled)
+    imgui.PushFont(font, S(11))
+    local clicked = imgui.Button(icon .. '##kc_w' .. dir .. '_' .. key, { S(20), S(20) })
+    imgui.PopFont()
+    imgui.EndDisabled()
+    if clicked then
+        move_widget_order(ctx, key, dir == 'up' and -1 or 1)
+    end
+end
+
 local function draw_widgets_tab(ctx)
     local cfg = cfg_of(ctx)
     imgui.TextColored(P.accent2, 'ON-SCREEN WIDGET')
@@ -159,9 +208,47 @@ local function draw_widgets_tab(ctx)
         save_config(ctx)
     end
     imgui.TextColored(P.dim, 'Show trackers:')
-    -- one per line: long labels were colliding in a fixed 3-column grid
-    for _, def in ipairs(WIDGET_DEFS) do
-        checkbox_widget(ctx, def.key, def.label)
+    imgui.TextColored(P.dim, 'Drag the :: handle, or use the up/down arrows, to reorder the widget.')
+    local order = widget_order(cfg)
+    local row_centers = {}
+    for idx, key in ipairs(order) do
+        local def = WIDGET_BY_KEY[key]
+        if def then
+            local _, ry = imgui.GetCursorScreenPos()
+            row_centers[key] = ry + S(11)
+            imgui.Button('::##kc_wdrag_' .. key, { S(22), S(20) })
+            if imgui.IsItemActive() then UI.widget_drag = key end
+            imgui.SameLine(0, S(2))
+            widget_arrow_button(ctx, key, 'up', idx > 1)
+            imgui.SameLine(0, S(2))
+            widget_arrow_button(ctx, key, 'down', idx < #order)
+            imgui.SameLine(0, S(6))
+            checkbox_widget(ctx, key, def.label)
+        end
+    end
+    -- Drop the dragged row at the row nearest the mouse, then persist the new order.
+    if UI.widget_drag and imgui.IsMouseDown and imgui.IsMouseDown(0) then
+        local _, my = imgui.GetMousePos()
+        local target, best = nil, 1e9
+        for i, key in ipairs(order) do
+            local c = row_centers[key]
+            if c then
+                local d = math.abs(my - c)
+                if d < best then best, target = d, i end
+            end
+        end
+        local from = nil
+        for i, key in ipairs(order) do
+            if key == UI.widget_drag then from = i break end
+        end
+        if from and target and target ~= from then
+            table.remove(order, from)
+            table.insert(order, target, UI.widget_drag)
+            cfg.widget_order = order
+            save_config(ctx)
+        end
+    elseif UI.widget_drag then
+        UI.widget_drag = nil
     end
     local kv = { cfg.roe_kill_only ~= false }
     if imgui.Checkbox('RoE: kill / WS-use objectives only##kc_roe_kill_only', kv) then
@@ -557,6 +644,7 @@ local function hud_entries(ctx, cfg)
     local title_color = cfg.hud_color_title or P.accent2
     local muted_color = cfg.hud_color_muted or P.dim
     local current_section = nil
+    local kills_section = false
     local function section(key, title)
         if current_section == key then return end
         current_section = key
@@ -568,153 +656,143 @@ local function hud_entries(ctx, cfg)
     end
     local roe = ctx.roe
 
-    -- 1. Timed RoE challenges
-    if w.challenge then
-        section('challenge', 'ROE CHALLENGE')
-        local list = roe.challenge_active and roe.challenge_active() or {}
-        if #list == 0 then
-            add('NONE', 'none', nil, 'challenge', nil, muted_color)
-        else
-            for _, o in ipairs(list) do
-                local name, target = roe.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'challenge', nil, title_color)
-            end
-        end
-    end
-
-    -- 2. Regular RoE kill / WS-use objectives (challenges and WS quests have their own sections)
-    if w.roe then
-        section('roe', 'ROE')
-        local kill_only = cfg.roe_kill_only ~= false
-        local list = (roe.hud_active and roe.hud_active(kill_only))
-            or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
-        local hidden = cfg.roe_hidden or {}
-        local shown = 0
-        for _, o in ipairs(list) do
-            local key = tostring(o.id)
-            local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
-            local is_ws = roe.is_ws and roe.is_ws(o.id)
-            if not is_challenge and not is_ws and not hidden[key] and not hidden[o.id] then
-                local name, target = roe.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
-                shown = shown + 1
-            end
-        end
-        if shown == 0 then
-            add('NONE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
-        end
-    end
-
-    -- 3. RoE Tutorial -> Quests (Weapon Skills), the WS unlock quests
-    if w.ws then
-        section('ws', 'WS QUESTS')
-        local list = roe.ws_active and roe.ws_active() or {}
-        if #list == 0 then
-            add('NONE', 'none', nil, 'ws', nil, muted_color)
-        else
-            for _, o in ipairs(list) do
-                local name, target = roe.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'ws', nil, title_color)
-            end
-        end
-    end
-
-    -- 3b. Magian trials (active slots from char_vars)
-    if w.magian then
-        section('magian', 'MAGIAN')
-        local m = ctx.magian
-        local list = (m and m.active) or {}
-        if #list == 0 then
-            add('NONE', 'none', nil, 'magian', nil, muted_color)
-        else
-            for _, o in ipairs(list) do
-                local name, target = m.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'magian', nil, title_color)
-            end
-        end
-    end
-
-    -- Category slots for the wider tracker set; they are wired when their data providers land.
-    if w.quests then
-        section('quests', 'QUESTS')
-        add('COMING SOON', 'not tracked yet', nil, 'quests', nil, muted_color)
-    end
-    if w.endgame then
-        section('endgame', 'ENDGAME')
-        add('COMING SOON', 'not tracked yet', nil, 'endgame', nil, muted_color)
-    end
-    if w.custom then
-        section('custom', 'CUSTOM')
-        add('COMING SOON', 'not tracked yet', nil, 'custom', nil, muted_color)
-    end
-
-    -- 4. FoV / GoV training regime
-    if w.regime then
-        section('regime', 'FOV / GOV')
-        local r = ctx.regime
-        if r.is_active() then
-            add('REGIME', ('%s%s'):format(r.area or 'active', r.complete and ' · COMPLETE' or ''), nil, 'regime')
-            if #r.enemies == 0 and r.last_progress then
-                add('TARGETS', nil, { p = r.last_progress.current or 0, total = r.last_progress.total or 0 }, 'regime')
+    local function do_widget(key)
+        if key == 'challenge' then
+            if not w.challenge then return end
+            section('challenge', 'ROE CHALLENGE')
+            local list = roe.challenge_active and roe.challenge_active() or {}
+            if #list == 0 then
+                add('NONE', 'none', nil, 'challenge', nil, muted_color)
             else
-                for i, e in ipairs(r.enemies) do
-                    if i > 4 then break end
-                    add(tostring(e.name), nil, { p = e.killed or 0, total = e.total or 0 }, 'regime')
+                for _, o in ipairs(list) do
+                    local name, target = roe.info(o.id)
+                    local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                    add(tostring(name):upper(), nil, progress, 'challenge', nil, title_color)
                 end
             end
-        else
-            add('NONE', 'none', nil, 'regime', nil, muted_color)
+        elseif key == 'roe' then
+            if not w.roe then return end
+            section('roe', 'ROE')
+            local kill_only = cfg.roe_kill_only ~= false
+            local list = (roe.hud_active and roe.hud_active(kill_only))
+                or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
+            local hidden = cfg.roe_hidden or {}
+            local shown = 0
+            for _, o in ipairs(list) do
+                local k = tostring(o.id)
+                local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
+                local is_ws = roe.is_ws and roe.is_ws(o.id)
+                if not is_challenge and not is_ws and not hidden[k] and not hidden[o.id] then
+                    local name, target = roe.info(o.id)
+                    local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                    add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
+                    shown = shown + 1
+                end
+            end
+            if shown == 0 then
+                add('NONE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
+            end
+        elseif key == 'ws' then
+            if not w.ws then return end
+            section('ws', 'WS QUESTS')
+            local list = roe.ws_active and roe.ws_active() or {}
+            if #list == 0 then
+                add('NONE', 'none', nil, 'ws', nil, muted_color)
+            else
+                for _, o in ipairs(list) do
+                    local name, target = roe.info(o.id)
+                    local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                    add(tostring(name):upper(), nil, progress, 'ws', nil, title_color)
+                end
+            end
+        elseif key == 'magian' then
+            if not w.magian then return end
+            section('magian', 'MAGIAN')
+            local m = ctx.magian
+            local list = (m and m.active) or {}
+            if #list == 0 then
+                add('NONE', 'none', nil, 'magian', nil, muted_color)
+            else
+                for _, o in ipairs(list) do
+                    local name, target = m.info(o.id)
+                    local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                    add(tostring(name):upper(), nil, progress, 'magian', nil, title_color)
+                end
+            end
+        elseif key == 'quests' then
+            if not w.quests then return end
+            section('quests', 'QUESTS')
+            add('COMING SOON', 'not tracked yet', nil, 'quests', nil, muted_color)
+        elseif key == 'endgame' then
+            if not w.endgame then return end
+            section('endgame', 'ENDGAME')
+            add('COMING SOON', 'not tracked yet', nil, 'endgame', nil, muted_color)
+        elseif key == 'custom' then
+            if not w.custom then return end
+            section('custom', 'CUSTOM')
+            add('COMING SOON', 'not tracked yet', nil, 'custom', nil, muted_color)
+        elseif key == 'regime' then
+            if not w.regime then return end
+            section('regime', 'FOV / GOV')
+            local r = ctx.regime
+            if r.is_active() then
+                add('REGIME', ('%s%s'):format(r.area or 'active', r.complete and ' · COMPLETE' or ''), nil, 'regime')
+                if #r.enemies == 0 and r.last_progress then
+                    add('TARGETS', nil, { p = r.last_progress.current or 0, total = r.last_progress.total or 0 }, 'regime')
+                else
+                    for i, e in ipairs(r.enemies) do
+                        if i > 4 then break end
+                        add(tostring(e.name), nil, { p = e.killed or 0, total = e.total or 0 }, 'regime')
+                    end
+                end
+            else
+                add('NONE', 'none', nil, 'regime', nil, muted_color)
+            end
+        elseif key == 'hunt' then
+            if not w.hunt then return end
+            section('hunt', 'HUNT')
+            local h = ctx.hunt
+            if h.active and h.target_ready then
+                add('TURN IN', kills.mob_name(h.target or ''), nil, 'hunt', nil, title_color)
+            elseif h.active then
+                add('ACTIVE', h.target and kills.mob_name(h.target) or 'accepted', nil, 'hunt')
+            else
+                add('NONE', 'none', nil, 'hunt', nil, muted_color)
+            end
+        elseif key == 'session' or key == 'today' or key == 'total' or key == 'zone'
+            or key == 'last' or key == 'nm' then
+            if not w[key] then return end
+            local e = nil
+            if key == 'session' then
+                e = { title = 'SESSION', body = ('%d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and (' (%d NM)'):format(sess.nm) or ''), unpin = 'session' }
+            elseif key == 'today' then
+                e = { title = 'TODAY', body = ('%d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and (' (%d NM)'):format(t.nm) or ''), unpin = 'today' }
+            elseif key == 'total' then
+                e = { title = 'ALL TIME', body = ('%d kills'):format(totals.kills or 0), unpin = 'total' }
+            elseif key == 'zone' then
+                local zone = kills.current_zone()
+                e = { title = 'ZONE', body = ('%s · today %d · total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)), unpin = 'zone' }
+            elseif key == 'last' then
+                local last = kills.last()
+                if last then
+                    e = { title = 'LAST KILL', body = ('%s%s'):format(kills.mob_name(last.mob), last.nm and ' [NM]' or ''), unpin = 'last' }
+                end
+            elseif key == 'nm' then
+                e = { title = 'NM KILLS', body = ('today %d · session %d'):format(t.nm or 0, sess.nm or 0), unpin = 'nm' }
+            end
+            if e then
+                if not kills_section then
+                    section('kills', 'KILLS')
+                    kills_section = true
+                end
+                entries[#entries + 1] = e
+            end
         end
     end
 
-    -- 5. Hunt Registry
-    if w.hunt then
-        section('hunt', 'HUNT')
-        local h = ctx.hunt
-        if h.active and h.target_ready then
-            add('TURN IN', kills.mob_name(h.target or ''), nil, 'hunt', nil, title_color)
-        elseif h.active then
-            add('ACTIVE', h.target and kills.mob_name(h.target) or 'accepted', nil, 'hunt')
-        else
-            add('NONE', 'none', nil, 'hunt', nil, muted_color)
-        end
-    end
-
-    -- 6. Kill counters
-    local stats = {}
-    local function s_add(title, body, progress, unpin)
-        stats[#stats + 1] = { title = title, body = body, progress = progress, unpin = unpin }
-    end
-    if w.session then
-        s_add('SESSION', ('%d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and (' (%d NM)'):format(sess.nm) or ''), nil, 'session')
-    end
-    if w.today then
-        s_add('TODAY', ('%d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and (' (%d NM)'):format(t.nm) or ''), nil, 'today')
-    end
-    if w.total then
-        s_add('ALL TIME', ('%d kills'):format(totals.kills or 0), nil, 'total')
-    end
-    if w.zone then
-        local zone = kills.current_zone()
-        s_add('ZONE', ('%s · today %d · total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)), nil, 'zone')
-    end
-    if w.last then
-        local last = kills.last()
-        if last then
-            s_add('LAST KILL', ('%s%s'):format(kills.mob_name(last.mob), last.nm and ' [NM]' or ''), nil, 'last')
-        end
-    end
-    if w.nm then
-        s_add('NM KILLS', ('today %d · session %d'):format(t.nm or 0, sess.nm or 0), nil, 'nm')
-    end
-    if #stats > 0 then
-        section('kills', 'KILLS')
-        for _, e in ipairs(stats) do entries[#entries + 1] = e end
-    end
+    local order = cfg.widget_order
+    if type(order) ~= 'table' or #order == 0 then order = WIDGET_ORDER_DEFAULT end
+    for _, key in ipairs(order) do do_widget(key) end
     return entries
 end
 
