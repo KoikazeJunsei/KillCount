@@ -154,6 +154,44 @@ end
 
 Roe._parse_snapshot_hex = parse_snapshot_hex
 
+local DB = require('core.db')
+
+function Roe.tick()
+    if DB and DB.tick then DB.tick() end
+end
+
+function Roe.shutdown()
+    if DB and DB.shutdown then pcall(DB.shutdown) end
+end
+
+-- Asynchronous version used in game: starts the hidden mysql.exe helper and returns immediately;
+-- DB.tick() in the present handler calls cb(ok, detail) when the snapshot arrives.
+function Roe.sync_from_db_async(cb)
+    local okc, name, charid = pcall(vana.game.character)
+    if not okc or not charid then
+        if cb then pcall(cb, false, 'not logged in') end
+        return false, 'not logged in'
+    end
+    if not DB or not DB.available() then
+        if cb then pcall(cb, false, 'local database not available') end
+        return false, 'local database not available'
+    end
+    local sql = 'SELECT HEX(eminence) FROM chars WHERE charid=' .. tonumber(charid)
+    local started, why = DB.query(sql, function(rows)
+        local hex = rows and rows[1] and rows[1][1]
+        local list = parse_snapshot_hex(hex)
+        if list then
+            Roe.active = list
+            Roe.updated_at = os.time()
+            if cb then pcall(cb, true, #list) end
+        elseif cb then
+            pcall(cb, false, 'no RoE snapshot returned')
+        end
+    end)
+    if not started and cb then pcall(cb, false, tostring(why or 'query failed')) end
+    return started, why
+end
+
 function Roe.sync_from_db()
     local okc, name, charid = pcall(vana.game.character)
     if not okc or not charid then return false, 'not logged in' end

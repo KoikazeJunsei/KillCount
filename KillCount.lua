@@ -45,14 +45,35 @@ local ctx = {
 }
 UI.ctx = ctx
 
-local function sync_roe()
-    local ok, synced, detail = pcall(Roe.sync_from_db)
+local last_roe_poll = 0
+
+local function sync_roe(cb)
+    local ok, started, why = pcall(Roe.sync_from_db_async, function(done, detail)
+        if not done and detail ~= 'not logged in' then
+            vana.log('KillCount: RoE sync: ' .. tostring(detail))
+        end
+        if cb then pcall(cb, done, detail) end
+    end)
+    last_roe_poll = os.time()
     if not ok then
-        vana.log('KillCount: RoE sync error: ' .. tostring(synced))
-    elseif not synced and detail ~= 'not logged in' then
-        vana.log('KillCount: RoE sync: ' .. tostring(detail))
+        vana.log('KillCount: RoE sync error: ' .. tostring(started))
+        return false, started
     end
-    return ok and synced, detail
+    if not started and why ~= 'not logged in' then
+        -- Older/64-bit runtimes may not have the 32-bit hidden-spawn helper; fall back to the
+        -- blocking helper so refresh/sync still works.
+        if why == 'ffi unavailable' or why == 'not a 32-bit process' then
+            local ok2, synced, detail = pcall(Roe.sync_from_db)
+            if ok2 and synced then
+                if cb then pcall(cb, true, detail) end
+                return true, detail
+            end
+            if cb then pcall(cb, false, ok2 and detail or synced) end
+            return false, ok2 and detail or synced
+        end
+        vana.log('KillCount: RoE sync: ' .. tostring(why))
+    end
+    return started, why
 end
 
 -- VanaCore can deliver one chat block with several lines separated by \r, \n or the
@@ -129,6 +150,7 @@ end)
 
 vana.on('unload', function()
     Kills.flush()
+    if Roe.shutdown then pcall(Roe.shutdown) end
     pcall(function() Store.config:save() end)
 end)
 
@@ -153,6 +175,14 @@ end)
 
 vana.on('present', function()
     Kills.poll()
+    -- Finish any hidden server query started earlier.
+    if Roe.tick then pcall(Roe.tick) end
+    -- Challenges rotate without necessarily generating an 0x111 packet; keep the
+    -- live list refreshed from the server as a fallback (the packet still updates instantly).
+    local now = os.time()
+    if now - last_roe_poll >= 30 then
+        sync_roe()
+    end
     UI.draw_main(ctx)
     UI.draw_hud(ctx)
 end)
@@ -234,11 +264,17 @@ vana.on('command', function(e)
         end
         print(('KillCount: hunt %s'):format(Hunt.active and (Hunt.target_ready and 'turn in' or 'active') or 'none'))
     elseif sub == 'refresh' then
-        local ok, detail = sync_roe()
-        if ok then
-            print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
-        else
-            print('KillCount: RoE refresh failed: ' .. tostring(detail))
+        local started, why = sync_roe(function(done, detail)
+            if done then
+                print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
+            else
+                print('KillCount: RoE refresh failed: ' .. tostring(detail))
+            end
+        end)
+        if started then
+            print('KillCount: RoE refresh started')
+        elseif why ~= 'not logged in' then
+            print('KillCount: RoE refresh failed: ' .. tostring(why))
         end
     elseif sub == 'reset' then
         Kills.reset()
