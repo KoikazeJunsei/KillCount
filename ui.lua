@@ -56,7 +56,8 @@ local WIDGET_DEFS = {
     { key = 'nm',      label = 'NM kills' },
     { key = 'regime',  label = 'FoV / GoV regime' },
     { key = 'roe',     label = 'RoE progress' },
-    { key = 'challenge', label = 'RoE Challenge' },
+    { key = 'challenge', label = 'RoE Challenge' }, 
+    { key = 'ws',      label = 'WS Quests' },
     { key = 'hunt',    label = 'Hunt Registry' },
 }
 
@@ -551,36 +552,78 @@ local function hud_entries(ctx, cfg)
     local w = cfg.widget or {}
     local title_color = cfg.hud_color_title or P.accent2
     local muted_color = cfg.hud_color_muted or P.dim
+    local current_section = nil
+    local function section(key, title)
+        if current_section == key then return end
+        current_section = key
+        entries[#entries + 1] = { header = true, title = title, group = key }
+    end
     local function add(title, body, progress, unpin, roe_id, color)
         entries[#entries + 1] = { title = title, body = body, progress = progress,
             unpin = unpin, roe_id = roe_id, color = color }
     end
-    if w.session then
-        add('SESSION', ('%d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and (' (%d NM)'):format(sess.nm) or ''), nil, 'session')
-    end
-    if w.today then
-        add('TODAY', ('%d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and (' (%d NM)'):format(t.nm) or ''), nil, 'today')
-    end
-    if w.total then
-        add('ALL TIME', ('%d kills'):format(totals.kills or 0), nil, 'total')
-    end
-    if w.zone then
-        local zone = kills.current_zone()
-        add('ZONE', ('%s · today %d · total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)), nil, 'zone')
-    end
-    if w.last then
-        local last = kills.last()
-        if last then
-            add('LAST KILL', ('%s%s'):format(kills.mob_name(last.mob), last.nm and ' [NM]' or ''), nil, 'last')
+    local roe = ctx.roe
+
+    -- 1. Timed RoE challenges
+    if w.challenge then
+        section('challenge', 'ROE CHALLENGE')
+        local list = roe.challenge_active and roe.challenge_active() or {}
+        if #list == 0 then
+            add('NONE', 'none', nil, 'challenge', nil, muted_color)
+        else
+            for _, o in ipairs(list) do
+                local name, target = roe.info(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'challenge', nil, title_color)
+            end
         end
     end
-    if w.nm then
-        add('NM KILLS', ('today %d · session %d'):format(t.nm or 0, sess.nm or 0), nil, 'nm')
+
+    -- 2. Regular RoE kill / WS-use objectives (challenges and WS quests have their own sections)
+    if w.roe then
+        section('roe', 'ROE')
+        local kill_only = cfg.roe_kill_only ~= false
+        local list = (roe.hud_active and roe.hud_active(kill_only))
+            or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
+        local hidden = cfg.roe_hidden or {}
+        local shown = 0
+        for _, o in ipairs(list) do
+            local key = tostring(o.id)
+            local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
+            local is_ws = roe.is_ws and roe.is_ws(o.id)
+            if not is_challenge and not is_ws and not hidden[key] and not hidden[o.id] then
+                local name, target = roe.info(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
+                shown = shown + 1
+            end
+        end
+        if shown == 0 then
+            add('NONE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
+        end
     end
+
+    -- 3. RoE Tutorial -> Quests (Weapon Skills), the WS unlock quests
+    if w.ws then
+        section('ws', 'WS QUESTS')
+        local list = roe.ws_active and roe.ws_active() or {}
+        if #list == 0 then
+            add('NONE', 'none', nil, 'ws', nil, muted_color)
+        else
+            for _, o in ipairs(list) do
+                local name, target = roe.info(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'ws', nil, title_color)
+            end
+        end
+    end
+
+    -- 4. FoV / GoV training regime
     if w.regime then
+        section('regime', 'FOV / GOV')
         local r = ctx.regime
         if r.is_active() then
-            add('FOV / GOV', ('%s%s'):format(r.area or 'active', r.complete and ' · COMPLETE' or ''), nil, 'regime')
+            add('REGIME', ('%s%s'):format(r.area or 'active', r.complete and ' · COMPLETE' or ''), nil, 'regime')
             if #r.enemies == 0 and r.last_progress then
                 add('TARGETS', nil, { p = r.last_progress.current or 0, total = r.last_progress.total or 0 }, 'regime')
             else
@@ -590,51 +633,53 @@ local function hud_entries(ctx, cfg)
                 end
             end
         else
-            add('FOV / GOV', 'none', nil, 'regime', nil, muted_color)
+            add('NONE', 'none', nil, 'regime', nil, muted_color)
         end
     end
-    local roe = ctx.roe
-    if w.challenge then
-        local list = roe.challenge_active and roe.challenge_active() or {}
-        if #list == 0 then
-            add('ROE CHALLENGE', 'none', nil, 'challenge', nil, muted_color)
-        else
-            for _, o in ipairs(list) do
-                local name, target = roe.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'challenge', nil, title_color)
-            end
-        end
-    end
-    if w.roe then
-        local kill_only = cfg.roe_kill_only ~= false
-        local list = (roe.hud_active and roe.hud_active(kill_only))
-            or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
-        local hidden = cfg.roe_hidden or {}
-        local shown = 0
-        for _, o in ipairs(list) do
-            local key = tostring(o.id)
-            local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
-            if not is_challenge and not hidden[key] and not hidden[o.id] then
-                local name, target = roe.info(o.id)
-                local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
-                shown = shown + 1
-            end
-        end
-        if shown == 0 and not (w.challenge and roe.challenge_active and #roe.challenge_active() > 0) then
-            add('ROE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
-        end
-    end
+
+    -- 5. Hunt Registry
     if w.hunt then
+        section('hunt', 'HUNT')
         local h = ctx.hunt
         if h.active and h.target_ready then
-            add('HUNT', ('turn in%s'):format(h.target and (' · ' .. kills.mob_name(h.target)) or ''), nil, 'hunt', nil, title_color)
+            add('TURN IN', kills.mob_name(h.target or ''), nil, 'hunt', nil, title_color)
         elseif h.active then
-            add('HUNT', 'active', nil, 'hunt')
+            add('ACTIVE', h.target and kills.mob_name(h.target) or 'accepted', nil, 'hunt')
         else
-            add('HUNT', 'none', nil, 'hunt', nil, muted_color)
+            add('NONE', 'none', nil, 'hunt', nil, muted_color)
         end
+    end
+
+    -- 6. Kill counters
+    local stats = {}
+    local function s_add(title, body, progress, unpin)
+        stats[#stats + 1] = { title = title, body = body, progress = progress, unpin = unpin }
+    end
+    if w.session then
+        s_add('SESSION', ('%d kills%s'):format(sess.kills or 0, (sess.nm or 0) > 0 and (' (%d NM)'):format(sess.nm) or ''), nil, 'session')
+    end
+    if w.today then
+        s_add('TODAY', ('%d kills%s'):format(t.kills or 0, (t.nm or 0) > 0 and (' (%d NM)'):format(t.nm) or ''), nil, 'today')
+    end
+    if w.total then
+        s_add('ALL TIME', ('%d kills'):format(totals.kills or 0), nil, 'total')
+    end
+    if w.zone then
+        local zone = kills.current_zone()
+        s_add('ZONE', ('%s · today %d · total %d'):format(kills.zone_name(zone), kills.zone_today(zone), kills.zone_total(zone)), nil, 'zone')
+    end
+    if w.last then
+        local last = kills.last()
+        if last then
+            s_add('LAST KILL', ('%s%s'):format(kills.mob_name(last.mob), last.nm and ' [NM]' or ''), nil, 'last')
+        end
+    end
+    if w.nm then
+        s_add('NM KILLS', ('today %d · session %d'):format(t.nm or 0, sess.nm or 0), nil, 'nm')
+    end
+    if #stats > 0 then
+        section('kills', 'KILLS')
+        for _, e in ipairs(stats) do entries[#entries + 1] = e end
     end
     return entries
 end
@@ -675,20 +720,28 @@ function UI.draw_hud(ctx)
     local rows = {}
     local content_w = S(220)
     for _, e in ipairs(entries) do
-        local tw, th = kit.measure(e.title, f_title, title_size)
-        local bw, bh, pw, ph = 0, 0, 0, 0
-        if e.body then bw, bh = kit.measure(e.body, f_body, body_size) end
-        if e.progress then
-            pw, ph = kit.measure(('%d / %d'):format(e.progress.p or 0, e.progress.total or 0), f_body, body_size)
+        if e.header then
+            local hw, hh = kit.measure(e.title, f_title, head_size)
+            local h = math.max(S(12), hh or head_size) + S(4)
+            local w = (hw or 0) + S(8)
+            rows[#rows + 1] = { e = e, header = true, tw = hw or 0, h = h, w = w }
+            if w > content_w then content_w = w end
+        else
+            local tw, th = kit.measure(e.title, f_title, title_size)
+            local bw, bh, pw, ph = 0, 0, 0, 0
+            if e.body then bw, bh = kit.measure(e.body, f_body, body_size) end
+            if e.progress then
+                pw, ph = kit.measure(('%d / %d'):format(e.progress.p or 0, e.progress.total or 0), f_body, body_size)
+            end
+            local title_h = math.max(btn, th or title_size)
+            local h = title_h
+            if e.progress then h = h + S(2) + S(5) + S(2) + (ph or body_size) end
+            if e.body then h = h + S(2) + (bh or body_size) end
+            local w = math.max(tw or 0, bw or 0, pw or 0) + btn + gap
+            rows[#rows + 1] = { e = e, tw = tw or 0, bw = bw or 0, pw = pw or 0, ph = ph or body_size,
+                h = h, w = w, title_h = title_h }
+            if w > content_w then content_w = w end
         end
-        local title_h = math.max(btn, th or title_size)
-        local h = title_h
-        if e.progress then h = h + S(2) + S(5) + S(2) + (ph or body_size) end
-        if e.body then h = h + S(2) + (bh or body_size) end
-        local w = math.max(tw or 0, bw or 0, pw or 0) + btn + gap
-        rows[#rows + 1] = { e = e, tw = tw or 0, bw = bw or 0, pw = pw or 0, ph = ph or body_size,
-            h = h, w = w, title_h = title_h }
-        if w > content_w then content_w = w end
     end
     local settings_text = 'Settings'
     local settings_w = (select(1, kit.measure(settings_text, f_body, body_size)) or S(60)) + S(20)
@@ -769,6 +822,11 @@ function UI.draw_hud(ctx)
         cy = view_top - hud_scroll
         for ri, r in ipairs(rows) do
             local e = r.e
+            if r.header then
+                local hx = align_right and (text_right - r.tw) or text_left
+                hud_shadow_text(dl, hx, cy, e.title, muted_color, f_title, head_size)
+                T.fill(dl, text_left, cy + r.h - S(2), math.max(S(20), text_right - text_left), S(1), muted_color, S(0.5), 0, 0.35)
+            else
             local bx = align_right and (right_edge - btn) or left
             local by = cy + math.floor((r.title_h - btn) / 2)
             local hovered, clicked = false, false
@@ -809,6 +867,7 @@ function UI.draw_hud(ctx)
             if e.body then
                 local btx = align_right and (text_right - r.bw) or text_left
                 hud_shadow_text(dl, btx, row_y, e.body, body_color, f_body, body_size)
+            end
             end
             cy = cy + r.h + v_gap
         end

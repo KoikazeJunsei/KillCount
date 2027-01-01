@@ -130,10 +130,9 @@ local function text_parts(raw)
 end
 
 Store.on_change = function()
-    Kills.on_character_changed()
-    Regime.reset()
-    Roe.reset()
-    Hunt.reset()
+    -- counts.json is rewritten after kills; resetting live RoE/regime/hunt state here made
+    -- the widget's objectives vanish and reappear whenever combat started. Character changes
+    -- are handled by Kills.poll (session reset) and the login/logout handlers.
 end
 
 vana.on('load', function()

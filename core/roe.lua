@@ -78,6 +78,37 @@ function Roe.challenge_active()
     return out
 end
 
+function Roe.load_ws()
+    if Roe.ws_set ~= nil then return Roe.ws_set end
+    local path = addon.path .. '/data/roe_ws.lua'
+    local ok, ids = pcall(dofile, path)
+    local set = {}
+    if ok and type(ids) == 'table' then
+        for _, id in ipairs(ids) do
+            local n = tonumber(id)
+            if n then set[n] = true end
+        end
+    else
+        vana.log('KillCount: roe WS data not read: ' .. tostring(ids))
+    end
+    Roe.ws_set = set
+    return set
+end
+
+function Roe.is_ws(id)
+    local n = tonumber(id)
+    if not n then return false end
+    return Roe.load_ws()[n] == true
+end
+
+function Roe.ws_active()
+    local out = {}
+    for _, o in ipairs(Roe.active) do
+        if Roe.is_ws(o.id) then out[#out + 1] = o end
+    end
+    return out
+end
+
 -- Timed RoE challenges (server flags include "timed": Magic/Physical Damage Kills, Vanquish Arcana, etc.). These
 -- rotate, so the widget always keeps active ones even when the regular RoE list is filtered to kill objectives.
 function Roe.load_challenges()

@@ -5,7 +5,7 @@
 local Store = {}
 
 Store.WIDGETS = {
-    'session', 'today', 'total', 'zone', 'last', 'regime', 'roe', 'challenge', 'hunt', 'nm',
+    'session', 'today', 'total', 'zone', 'last', 'regime', 'roe', 'challenge', 'ws', 'hunt', 'nm',
 }
 
 Store.DEFAULT_CONFIG = {
@@ -37,6 +37,7 @@ Store.DEFAULT_CONFIG = {
         regime = true,
         roe = true,
         challenge = true,
+        ws = true,
         hunt = true,
         nm = false,
     },
