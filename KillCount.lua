@@ -86,7 +86,10 @@ local function sync_magian(cb)
 end
 
 local function sync_roe(cb)
-    async_started_at = os.time()
+    if Roe.live then
+        return false, 'live packet active'
+    end
+    async_started_at = os.time()                                                              
     async_done = false
     local ok, started, why = pcall(Roe.sync_from_db_async, function(done, detail)
         async_done = true
@@ -225,7 +228,7 @@ vana.on('present', function()
         -- the RoE list stale (normally only reached if the async helper is unavailable).
         sync_roe_blocking()
     end
-    if now - last_roe_poll >= 30 then
+    if not Roe.live and now - last_roe_poll >= 30 then
         sync_roe()
         sync_magian()
     end
@@ -323,7 +326,11 @@ vana.on('command', function(e)
         if ok then
             print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
         else
-            print('KillCount: RoE refresh failed: ' .. tostring(detail))
+            if detail == 'live packet active' then
+                print('KillCount: RoE is receiving live 0x111 updates; keeping live values')
+            else
+                print('KillCount: RoE refresh failed: ' .. tostring(detail))
+            end
         end
         sync_magian(function(mdone, mdetail)
             if mdone then

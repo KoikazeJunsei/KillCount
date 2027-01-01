@@ -154,6 +154,8 @@ function Roe.reset()
     Roe.done_bits = nil
     Roe.done_order = 0
     Roe.updated_at = 0
+    Roe.live = false
+    Roe.live_at = 0
 end
 
 -- The live 0x111 packet is only sent when an objective changes, and it is not replayed on addon
@@ -206,6 +208,12 @@ end
 -- Asynchronous version used in game: starts the hidden mysql.exe helper and returns immediately;
 -- DB.tick() in the present handler calls cb(ok, detail) when the snapshot arrives.
 function Roe.sync_from_db_async(cb)
+    -- The database is the last-saved character snapshot, not live progress. Once a 0x111
+    -- packet has arrived, it is authoritative and the snapshot must never overwrite it.
+    if Roe.live then
+        if cb then pcall(cb, true, #Roe.active) end
+        return false, 'live packet active'
+    end
     local okc, name, charid = pcall(vana.game.character)
     if not okc or not charid then
         if cb then pcall(cb, false, 'not logged in') end
@@ -217,6 +225,10 @@ function Roe.sync_from_db_async(cb)
     end
     local sql = 'SELECT HEX(eminence) FROM chars WHERE charid=' .. tonumber(charid)
     local started, why = DB.query(sql, function(rows)
+        if Roe.live then
+            if cb then pcall(cb, true, #Roe.active) end
+            return
+        end
         local hex = rows and rows[1] and rows[1][1]
         local list = parse_snapshot_hex(hex)
         if list then
@@ -231,7 +243,8 @@ function Roe.sync_from_db_async(cb)
     return started, why
 end
 
-function Roe.sync_from_db()
+function Roe.sync_from_db(force)
+    if Roe.live and not force then return false, 'live packet active' end
     local okc, name, charid = pcall(vana.game.character)
     if not okc or not charid then return false, 'not logged in' end
     local vc = tostring((vana.paths and vana.paths.install) or ''):gsub('\\', '/'):gsub('/+$', '')
@@ -286,6 +299,8 @@ function Roe.on_packet(id, data)
             end
         end
         Roe.active = list
+        Roe.live = true
+        Roe.live_at = os.time()
         Roe.updated_at = os.time()
     elseif id == 0x112 and #data >= 0x88 then
         Roe.done_bits = data:sub(5, 132)
