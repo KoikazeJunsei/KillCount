@@ -21,7 +21,8 @@ do
 end
 
 T.kit = kit
-if T.kit.FA ~= nil and T.kit.FA.pin == nil then T.kit.FA.pin = 0xF3C5 end
+-- Font Awesome thumbtack (F08D), not location-dot (F3C5), for the widget's unpin buttons.
+if T.kit.FA ~= nil then T.kit.FA.pin = 0xF08D end
 T.NO_NAV = kit.NO_NAV or 65536
 T.kit.VAR = kit.VAR or {
     WindowPadding = 2, WindowRounding = 3, WindowBorderSize = 4, ChildRounding = 7, PopupRounding = 9,

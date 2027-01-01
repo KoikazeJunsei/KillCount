@@ -64,6 +64,32 @@ local function save_config(ctx)
     pcall(function() ctx.config:save() end)
 end
 
+local function hex_to_rgb(hex)
+    local s = tostring(hex or ''):match('^#?(%x%x%x%x%x%x)')
+    if not s then return { 1, 1, 1 } end
+    return {
+        tonumber(s:sub(1, 2), 16) / 255,
+        tonumber(s:sub(3, 4), 16) / 255,
+        tonumber(s:sub(5, 6), 16) / 255,
+    }
+end
+
+local function rgb_to_hex(rgb)
+    local function c(v)
+        return math.floor(math.max(0, math.min(1, tonumber(v) or 0)) * 255 + 0.5)
+    end
+    return string.format('#%02X%02X%02X', c(rgb[1]), c(rgb[2]), c(rgb[3]))
+end
+
+local function color_picker(ctx, key, label, default)
+    local cfg = cfg_of(ctx)
+    local rgb = hex_to_rgb(cfg[key] or default)
+    if imgui.ColorEdit3(label .. '##kc_' .. key, rgb) then
+        cfg[key] = rgb_to_hex(rgb)
+        save_config(ctx)
+    end
+end
+
 local function checkbox_widget(ctx, key, label)
     local cfg = cfg_of(ctx)
     local v = { cfg.widget[key] == true }
@@ -126,9 +152,28 @@ local function draw_widget_chooser(ctx)
         cfg.hud_font_size = fs[1]
         save_config(ctx)
     end
-    local vs = { tonumber(cfg.hud_spacing) or 12 }
+    local vs = { tonumber(cfg.hud_spacing) or 12 }                            
     if imgui.SliderInt('HUD vertical spacing##kc_hud_spacing', vs, 0, 24) then
-        cfg.hud_spacing = vs[1]
+        cfg.hud_spacing = vs[1]                                               
+        save_config(ctx)
+    end
+    local bg = { tonumber(cfg.hud_bg_alpha) or 0 }
+    if imgui.SliderInt('HUD background opacity (%)##kc_hud_bg_alpha', bg, 0, 100) then
+        cfg.hud_bg_alpha = bg[1]
+        save_config(ctx)
+    end
+    imgui.TextColored(P.dim, 'HUD colors')
+    color_picker(ctx, 'hud_color_title', 'HUD title color', '#A9C1FF')
+    color_picker(ctx, 'hud_color_body', 'HUD body color', '#E8EAF1')
+    color_picker(ctx, 'hud_color_muted', 'HUD muted color', '#7B8095')
+    color_picker(ctx, 'hud_color_bar', 'HUD bar color', '#4FD6FF')
+    color_picker(ctx, 'hud_color_bar_track', 'HUD bar track color', '#000000')
+    if imgui.Button('Reset HUD colors') then
+        cfg.hud_color_title = '#A9C1FF'
+        cfg.hud_color_body = '#E8EAF1'
+        cfg.hud_color_muted = '#7B8095'
+        cfg.hud_color_bar = '#4FD6FF'
+        cfg.hud_color_bar_track = '#000000'
         save_config(ctx)
     end
     if imgui.Button('Reset HUD position and size') then
@@ -465,6 +510,8 @@ local function hud_entries(ctx, cfg)
     local totals = d and d.totals or {}
     local sess = kills.session
     local w = cfg.widget or {}
+    local title_color = cfg.hud_color_title or P.accent2
+    local muted_color = cfg.hud_color_muted or P.dim
     local function add(title, body, progress, unpin, roe_id, color)
         entries[#entries + 1] = { title = title, body = body, progress = progress,
             unpin = unpin, roe_id = roe_id, color = color }
@@ -504,7 +551,7 @@ local function hud_entries(ctx, cfg)
                 end
             end
         else
-            add('FOV / GOV', 'none', nil, 'regime', nil, P.dim)
+            add('FOV / GOV', 'none', nil, 'regime', nil, muted_color)
         end
     end
     if w.roe then
@@ -520,22 +567,22 @@ local function hud_entries(ctx, cfg)
                 local name, target = roe.info(o.id)
                 local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
                 local progress = target > 0 and { p = o.p or 0, total = target } or nil
-                add(tostring(name):upper(), nil, progress, 'roe', o.id, is_challenge and P.cyan or P.accent2)
-                shown = shown + 1
+                add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
+                shown = shown + 1                                                            
             end
         end
         if shown == 0 then
-            add('ROE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, P.dim)
+            add('ROE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
         end
     end
     if w.hunt then
         local h = ctx.hunt
         if h.active and h.target_ready then
-            add('HUNT', ('turn in%s'):format(h.target and (' · ' .. kills.mob_name(h.target)) or ''), nil, 'hunt', nil, P.green)
+            add('HUNT', ('turn in%s'):format(h.target and (' · ' .. kills.mob_name(h.target)) or ''), nil, 'hunt', nil, title_color)
         elseif h.active then
             add('HUNT', 'active', nil, 'hunt')
         else
-            add('HUNT', 'none', nil, 'hunt', nil, P.dim)
+            add('HUNT', 'none', nil, 'hunt', nil, muted_color)
         end
     end
     return entries
@@ -558,6 +605,12 @@ function UI.draw_hud(ctx)
     local title_size = base_font
     local body_size = math.max(8, base_font - 2)
     local head_size = math.max(8, base_font - 3)
+    local title_color = cfg.hud_color_title or P.accent2
+    local body_color = cfg.hud_color_body or P.text
+    local muted_color = cfg.hud_color_muted or P.dim
+    local bar_color = cfg.hud_color_bar or P.cyan
+    local bar_track = cfg.hud_color_bar_track or '#000000'
+    local bg_alpha = math.max(0, math.min(1, (tonumber(cfg.hud_bg_alpha) or 0) / 100))
     local v_gap = S(math.max(0, tonumber(cfg.hud_spacing) or 12))  
     local btn = S(18)
     local pad = S(8)
@@ -589,7 +642,7 @@ function UI.draw_hud(ctx)
     local settings_w = (select(1, kit.measure(settings_text, f_body, body_size)) or S(60)) + S(20)
     if settings_w > content_w then content_w = settings_w end
 
-    local auto_w = content_w + pad * 2 + S(4)
+    local auto_w = content_w + pad * 2 + S(40)
     local auto_h = pad + heading_h + v_gap
     for _, r in ipairs(rows) do
         auto_h = auto_h + r.h + v_gap
@@ -624,6 +677,11 @@ function UI.draw_hud(ctx)
         local x, y = imgui.GetWindowPos()
         local dl = imgui.GetWindowDrawList()
         imgui.Dummy({ win_w, win_h }) -- reserve the window rect for the draw-list content
+        if bg_alpha > 0 then
+            T.fill(dl, x - 1, y, win_w + 2, win_h + 2, '#000000', S(7), 0, 0.25 * bg_alpha)
+            T.fill(dl, x, y, win_w, win_h, P.bg, S(6), 0, bg_alpha)
+            T.outline(dl, x, y, win_w, win_h, '#FFFFFF', S(6), 0, 1, math.min(1, bg_alpha * 0.45))
+        end
 
         local left = x + pad
         local right_edge = x + win_w - pad
@@ -634,7 +692,7 @@ function UI.draw_hud(ctx)
         local cy = y + pad
         local hw = kit.measure(heading, f_title, head_size) or S(90)
         local hx = align_right and (right_edge - hw) or left
-        hud_shadow_text(dl, hx, cy, heading, P.dim, f_title, head_size)
+        hud_shadow_text(dl, hx, cy, heading, muted_color, f_title, head_size)
         cy = cy + heading_h + v_gap
         local any_button_hovered = false
 
@@ -658,25 +716,25 @@ function UI.draw_hud(ctx)
             end
 
             local tx = align_right and (text_right - r.tw) or text_left
-            hud_shadow_text(dl, tx, cy, e.title, e.color or P.accent2, f_title, title_size)
+            hud_shadow_text(dl, tx, cy, e.title, e.color or title_color, f_title, title_size)
 
             local row_y = cy + r.title_h + S(2)
             if e.progress then
                 local p = math.max(0, math.min(1, (e.progress.p or 0) / math.max(1, e.progress.total or 0)))
                 T.fill(dl, text_left, row_y + S(1), bar_w, S(5), '#000000', S(3), 0, 0.55)
-                T.fill(dl, text_left, row_y, bar_w, S(5), '#000000', S(3), 0, 0.65)
+                T.fill(dl, text_left, row_y, bar_w, S(5), bar_track, S(3), 0, 0.75)
                 if p > 0 then
-                    T.fill(dl, text_left, row_y, math.max(S(5), bar_w * p), S(5), e.color or P.cyan, S(3))
+                    T.fill(dl, text_left, row_y, math.max(S(5), bar_w * p), S(5), bar_color, S(3))
                 end
                 T.outline(dl, text_left, row_y, bar_w, S(5), '#FFFFFF', S(3), 0, 1, 0.15)
                 local ptext = ('%d / %d'):format(e.progress.p or 0, e.progress.total or 0)
                 local ptx = align_right and (text_right - r.pw) or text_left
-                hud_shadow_text(dl, ptx, row_y + S(5) + S(2), ptext, P.dim, f_body, body_size)
+                hud_shadow_text(dl, ptx, row_y + S(5) + S(2), ptext, muted_color, f_body, body_size)
                 row_y = row_y + S(5) + S(2) + r.ph
             end
             if e.body then
                 local btx = align_right and (text_right - r.bw) or text_left
-                hud_shadow_text(dl, btx, row_y, e.body, P.text, f_body, body_size)
+                hud_shadow_text(dl, btx, row_y, e.body, body_color, f_body, body_size)
             end
             cy = cy + r.h + v_gap
         end
@@ -689,7 +747,7 @@ function UI.draw_hud(ctx)
         T.outline(dl, sx, sy, settings_w, S(22), shov and P.accent or '#FFFFFF', S(3), 0, 1, shov and 0.9 or 0.15)
         local stw = select(1, kit.measure(settings_text, f_body, body_size)) or S(60)
         local stx = sx + (settings_w - stw) / 2
-        hud_shadow_text(dl, stx, sy + S(4), settings_text, P.dim, f_body, body_size)
+        hud_shadow_text(dl, stx, sy + S(4), settings_text, muted_color, f_body, body_size)
         if sclick then
             UI.open_main()
         end

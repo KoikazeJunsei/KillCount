@@ -117,6 +117,85 @@ function Roe.reset()
     Roe.updated_at = 0
 end
 
+-- The live 0x111 packet is only sent when an objective changes, and it is not replayed on addon
+-- reload. Read the server's own RoE slot table once at login/reload (and via /kc refresh) so
+-- timed challenges such as Magic Damage Kills are visible even if the packet was missed.
+local function read_all(path)
+    local f = io.open(path, 'rb')
+    if not f then return nil end
+    local s = f:read('*a')
+    f:close()
+    return s
+end
+
+local function net_field(src, key)
+    local v = src:match(key .. "%s*=%s*'([^']*)'")
+        or src:match(key .. '%s*=%s*"([^"]*)"')
+        or src:match(key .. '%s*=%s*([^%s,;]+)')
+    return v
+end
+
+local function parse_snapshot_hex(hex)
+    hex = tostring(hex or ''):gsub('%s+', '')
+    if #hex < 184 or hex:find('[^0-9A-Fa-f]') then return nil end
+    local bytes = hex:gsub('..', function(h) return string.char(tonumber(h, 16)) end)
+    if #bytes < 184 then return nil end
+    local list = {}
+    for i = 0, 29 do
+        local ioff = 4 + i * 2
+        local id = bytes:byte(ioff + 1) + bytes:byte(ioff + 2) * 256
+        local poff = 64 + i * 4
+        local p = bytes:byte(poff + 1) + bytes:byte(poff + 2) * 256
+            + bytes:byte(poff + 3) * 65536 + bytes:byte(poff + 4) * 16777216
+        if id and id ~= 0 then list[#list + 1] = { id = id, p = p } end
+    end
+    return list
+end
+
+Roe._parse_snapshot_hex = parse_snapshot_hex
+
+function Roe.sync_from_db()
+    local okc, name, charid = pcall(vana.game.character)
+    if not okc or not charid then return false, 'not logged in' end
+    local vc = tostring((vana.paths and vana.paths.install) or ''):gsub('\\', '/'):gsub('/+$', '')
+    if vc == '' then return false, 'no install path' end
+    local root = vc:match('^(.*)/[^/]+$') or vc
+    local home = root .. '/'
+    local net = read_all(home .. 'server/settings/network.lua')
+    if not net then return false, 'network.lua missing' end
+    local host = net_field(net, 'SQL_HOST') or '127.0.0.1'
+    local port = net_field(net, 'SQL_PORT') or '3306'
+    local user = net_field(net, 'SQL_LOGIN') or 'root'
+    local pass = net_field(net, 'SQL_PASSWORD') or ''
+    local db = net_field(net, 'SQL_DATABASE') or 'xiforever'
+    if host ~= '127.0.0.1' and host ~= 'localhost' and host ~= '::1' then
+        return false, 'database is not local'
+    end
+    local exe = home .. 'mariadb/bin/mysql.exe'
+    local exe_check = io.open(exe, 'rb')
+    if not exe_check then return false, 'mysql.exe missing' end
+    exe_check:close()
+    local cnf = tostring(addon.path or ''):gsub('\\', '/'):gsub('/+$', '')
+        .. '/kc-db-' .. tostring(os.time()) .. '.cnf'
+    local f = io.open(cnf, 'wb')
+    if not f then return false, 'cannot write db defaults' end
+    f:write('[client]\nuser=' .. user .. '\npassword=' .. pass .. '\nhost=' .. host .. '\nport=' .. port .. '\n')
+    f:close()
+    local sql = 'SELECT HEX(eminence) FROM chars WHERE charid=' .. tonumber(charid)
+    -- Extra quotes survive io.popen's cmd /c layer when the install path has spaces.
+    local cmd = 'cmd /c ""' .. exe .. '" --defaults-extra-file="' .. cnf .. '" -D ' .. db
+        .. ' --batch --skip-column-names -e "' .. sql .. '"" 2>nul'
+    local p = io.popen(cmd, 'r')
+    local out = p and p:read('*a') or ''
+    if p then p:close() end
+    os.remove(cnf)
+    local list = parse_snapshot_hex(out)
+    if not list then return false, 'no RoE snapshot returned' end
+    Roe.active = list
+    Roe.updated_at = os.time()
+    return true, #list
+end
+
 function Roe.on_packet(id, data)
     if type(data) ~= 'string' then return end
     if id == 0x111 and #data >= 0x7c then

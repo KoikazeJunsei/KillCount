@@ -16,6 +16,12 @@ Store.DEFAULT_CONFIG = {
     hud_align = 'right',
     hud_font_size = 15,
     hud_spacing = 12,
+    hud_bg_alpha = 0,
+    hud_color_title = '#A9C1FF',
+    hud_color_body = '#E8EAF1',
+    hud_color_muted = '#7B8095',
+    hud_color_bar = '#4FD6FF',
+    hud_color_bar_track = '#000000',
     hud_x = 0,
     hud_y = 0,
     hud_w = 0,
@@ -109,6 +115,12 @@ function Store.ensure_config()
     if cfg.data.hud_align == nil then cfg.data.hud_align = 'right' end
     if cfg.data.hud_font_size == nil then cfg.data.hud_font_size = 15 end
     if cfg.data.hud_spacing == nil then cfg.data.hud_spacing = 12 end
+    if cfg.data.hud_bg_alpha == nil then cfg.data.hud_bg_alpha = 0 end
+    if cfg.data.hud_color_title == nil then cfg.data.hud_color_title = '#A9C1FF' end
+    if cfg.data.hud_color_body == nil then cfg.data.hud_color_body = '#E8EAF1' end
+    if cfg.data.hud_color_muted == nil then cfg.data.hud_color_muted = '#7B8095' end
+    if cfg.data.hud_color_bar == nil then cfg.data.hud_color_bar = '#4FD6FF' end
+    if cfg.data.hud_color_bar_track == nil then cfg.data.hud_color_bar_track = '#000000' end
     if cfg.data.hud_x == nil then cfg.data.hud_x = 0 end
     if cfg.data.hud_y == nil then cfg.data.hud_y = 0 end
     if cfg.data.hud_w == nil then cfg.data.hud_w = 0 end

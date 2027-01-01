@@ -45,6 +45,16 @@ local ctx = {
 }
 UI.ctx = ctx
 
+local function sync_roe()
+    local ok, synced, detail = pcall(Roe.sync_from_db)
+    if not ok then
+        vana.log('KillCount: RoE sync error: ' .. tostring(synced))
+    elseif not synced and detail ~= 'not logged in' then
+        vana.log('KillCount: RoE sync: ' .. tostring(detail))
+    end
+    return ok and synced, detail
+end
+
 -- VanaCore can deliver one chat block with several lines separated by \r, \n or the
 -- game's 0x01 line break. Split them first (the FoV/GoV page text uses this), then strip
 -- colour codes and other control bytes so the line parsers see plain text.
@@ -91,6 +101,7 @@ vana.on('load', function()
     Store.ensure_config()
     Store.ensure_stats()
     UI.open[1] = Store.config.data.main_open == true
+    sync_roe()
 end)
 
 vana.on('login', function()
@@ -99,6 +110,7 @@ vana.on('login', function()
     Kills.on_character_changed()
     Regime.reset()
     Roe.reset()
+    sync_roe()
     Hunt.reset()
     Kills.poll(true)
 end)
@@ -150,6 +162,7 @@ local HELP = {
     '/kc on | off        same',
     '/kc hud             turn the on-screen widget on or off',
     '/kc stats           print your counts in chat',
+    '/kc refresh        re-read RoE objectives from the server',
     '/kc reset           clear this character\'s counts',
     '/kc widget <name>   toggle a widget line (session,today,total,zone,last,nm,regime,roe,hunt)',
     '/killcount          same as /kc',
@@ -220,6 +233,13 @@ vana.on('command', function(e)
             print('KillCount: RoE ' .. table.concat(parts, '; '))
         end
         print(('KillCount: hunt %s'):format(Hunt.active and (Hunt.target_ready and 'turn in' or 'active') or 'none'))
+    elseif sub == 'refresh' then
+        local ok, detail = sync_roe()
+        if ok then
+            print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
+        else
+            print('KillCount: RoE refresh failed: ' .. tostring(detail))
+        end
     elseif sub == 'reset' then
         Kills.reset()
         print('KillCount: counts cleared for ' .. tostring(Kills.current_name or 'this character'))
