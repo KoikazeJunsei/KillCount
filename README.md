@@ -1,5 +1,9 @@
 # KillCount
 
+> [!IMPORTANT]
+> **Requirements**
+> - **Client:** **VanaCore** only — a native VanaCore addon (`VanaCore\addons\vanacore\KillCount`, `/addon load KillCount`). Does not run on Ashita or Windower.
+> - **Server:** **XI: Forever Offline** (FOXI), with the World monitor kill log active (`server\modules\custom\late\world_monitor\kill_log.lua`) for the all-kills ledger and NM counts. Without it the Kills tab shows an error and the live FoV/GoV, RoE and Hunt Registry trackers still work; those need the server's FoV/GoV, Records of Eminence and Hunt Registry support.
 Records the kill counts that matter in one VanaCore window and a small selectable on-screen widget.
 
 - **All kills**: reads the server's `server/log/kill_log.jsonl` (the World monitor kill log) for the current character, so every party-credited monster is counted. Keeps all-time totals, today, current session, per-zone and per-monster counts.
