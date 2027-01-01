@@ -46,9 +46,31 @@ local ctx = {
 UI.ctx = ctx
 
 local last_roe_poll = 0
+local async_started_at = 0
+local async_done = false
+
+local function sync_roe_blocking(cb)
+    local ok, synced, detail = pcall(Roe.sync_from_db)
+    last_roe_poll = os.time()
+    async_started_at = 0
+    async_done = true
+    if ok and synced then
+        if cb then pcall(cb, true, detail) end
+        return true, detail
+    end
+    local err = ok and detail or synced
+    if err ~= 'not logged in' then
+        vana.log('KillCount: RoE sync: ' .. tostring(err))
+    end
+    if cb then pcall(cb, false, err) end
+    return false, err
+end
 
 local function sync_roe(cb)
+    async_started_at = os.time()
+    async_done = false
     local ok, started, why = pcall(Roe.sync_from_db_async, function(done, detail)
+        async_done = true
         if not done and detail ~= 'not logged in' then
             vana.log('KillCount: RoE sync: ' .. tostring(detail))
         end
@@ -56,6 +78,8 @@ local function sync_roe(cb)
     end)
     last_roe_poll = os.time()
     if not ok then
+        async_started_at = 0
+        async_done = true
         vana.log('KillCount: RoE sync error: ' .. tostring(started))
         return false, started
     end
@@ -63,13 +87,7 @@ local function sync_roe(cb)
         -- Older/64-bit runtimes may not have the 32-bit hidden-spawn helper; fall back to the
         -- blocking helper so refresh/sync still works.
         if why == 'ffi unavailable' or why == 'not a 32-bit process' then
-            local ok2, synced, detail = pcall(Roe.sync_from_db)
-            if ok2 and synced then
-                if cb then pcall(cb, true, detail) end
-                return true, detail
-            end
-            if cb then pcall(cb, false, ok2 and detail or synced) end
-            return false, ok2 and detail or synced
+            return sync_roe_blocking(cb)
         end
         vana.log('KillCount: RoE sync: ' .. tostring(why))
     end
@@ -122,7 +140,7 @@ vana.on('load', function()
     Store.ensure_config()
     Store.ensure_stats()
     UI.open[1] = Store.config.data.main_open == true
-    sync_roe()
+    sync_roe_blocking()
 end)
 
 vana.on('login', function()
@@ -131,7 +149,7 @@ vana.on('login', function()
     Kills.on_character_changed()
     Regime.reset()
     Roe.reset()
-    sync_roe()
+    sync_roe_blocking()
     Hunt.reset()
     Kills.poll(true)
 end)
@@ -180,6 +198,11 @@ vana.on('present', function()
     -- Challenges rotate without necessarily generating an 0x111 packet; keep the
     -- live list refreshed from the server as a fallback (the packet still updates instantly).
     local now = os.time()
+    if async_started_at > 0 and not async_done and now - async_started_at >= 3 then
+        -- The hidden query did not report back; use the blocking path rather than leave
+        -- the RoE list stale (normally only reached if the async helper is unavailable).
+        sync_roe_blocking()
+    end
     if now - last_roe_poll >= 30 then
         sync_roe()
     end
@@ -194,20 +217,29 @@ local HELP = {
     '/kc stats           print your counts in chat',
     '/kc refresh        re-read RoE objectives from the server',
     '/kc reset           clear this character\'s counts',
-    '/kc widget <name>   toggle a widget line (session,today,total,zone,last,nm,regime,roe,hunt)',
+    '/kc widget <name>   toggle a widget line',
+    '/kc show <tracker>  show a tracker (challenge, roe, regime, hunt, ...)',
+    '/kc hide <tracker>  hide a tracker',
+    '/kc show all|none   show or hide every tracker',
+    '/kc trackers        list trackers and whether they are on',
     '/killcount          same as /kc',
 }
 
-local function toggle_widget(name)
+local function toggle_widget(name, force)
     name = tostring(name or ''):lower()
     local cfg = Store.config.data
     if cfg.widget == nil or cfg.widget[name] == nil then
-        print('KillCount: unknown widget "' .. name .. '"')
-        return
+        print('KillCount: unknown tracker "' .. name .. '"')
+        return false
     end
-    cfg.widget[name] = not cfg.widget[name]
+    if force == true or force == false then
+        cfg.widget[name] = force
+    else
+        cfg.widget[name] = not cfg.widget[name]
+    end
     pcall(function() Store.config:save() end)
-    print(('KillCount: widget %s %s'):format(name, cfg.widget[name] and 'on' or 'off'))
+    print(('KillCount: tracker %s %s'):format(name, cfg.widget[name] and 'on' or 'off'))
+    return true
 end
 
 vana.on('command', function(e)
@@ -264,21 +296,36 @@ vana.on('command', function(e)
         end
         print(('KillCount: hunt %s'):format(Hunt.active and (Hunt.target_ready and 'turn in' or 'active') or 'none'))
     elseif sub == 'refresh' then
-        local started, why = sync_roe(function(done, detail)
-            if done then
-                print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
-            else
-                print('KillCount: RoE refresh failed: ' .. tostring(detail))
-            end
-        end)
-        if started then
-            print('KillCount: RoE refresh started')
-        elseif why ~= 'not logged in' then
-            print('KillCount: RoE refresh failed: ' .. tostring(why))
+        local ok, detail = sync_roe_blocking()
+        if ok then
+            print(('KillCount: RoE refreshed from server (%d active)'):format(#Roe.active))
+        else
+            print('KillCount: RoE refresh failed: ' .. tostring(detail))
         end
     elseif sub == 'reset' then
         Kills.reset()
         print('KillCount: counts cleared for ' .. tostring(Kills.current_name or 'this character'))
+    elseif sub == 'show' or sub == 'hide' then
+        local name = tostring(args[3] or ''):lower()
+        local on = sub == 'show'
+        if name == '' then
+            print(('KillCount: usage /kc %s <tracker|all|none>'):format(sub))
+        elseif name == 'all' or name == 'none' then
+            for _, key in ipairs(Store.WIDGETS) do
+                Store.config.data.widget[key] = (name == 'all')
+            end
+            pcall(function() Store.config:save() end)
+            print('KillCount: all trackers ' .. (name == 'all' and 'on' or 'off'))
+        else
+            toggle_widget(name, on)
+        end
+    elseif sub == 'trackers' then
+        local parts = {}
+        local cfg = Store.config.data
+        for _, key in ipairs(Store.WIDGETS) do
+            parts[#parts + 1] = key .. '=' .. (cfg.widget[key] and 'on' or 'off')
+        end
+        print('KillCount trackers: ' .. table.concat(parts, ', '))
     elseif sub == 'widget' then
         toggle_widget(args[3])
     elseif sub == 'help' then

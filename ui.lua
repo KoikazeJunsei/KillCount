@@ -18,6 +18,7 @@ local resize_grab = nil
 local pending_size = nil
 local hud_drag = nil
 local hud_resize = nil
+local hud_scroll = 0
 
 local function been_resized(flags)
     -- kit.WINDOW_FLAGS includes NoResize (2); remove only that bit so the panel can also be dragged bigger/smaller.
@@ -55,6 +56,7 @@ local WIDGET_DEFS = {
     { key = 'nm',      label = 'NM kills' },
     { key = 'regime',  label = 'FoV / GoV regime' },
     { key = 'roe',     label = 'RoE progress' },
+    { key = 'challenge', label = 'RoE Challenge' },
     { key = 'hunt',    label = 'Hunt Registry' },
 }
 
@@ -122,7 +124,28 @@ local function tab_button(ctx, idx, label)
     imgui.SameLine(0, S(6))
 end
 
-local function draw_widget_chooser(ctx)
+local function list_tab_button(ctx, idx, label)
+    local cfg = cfg_of(ctx)
+    local active = (tonumber(cfg.list_tab) or 1) == idx
+    local fonts = T.fonts or kit.fonts or {}
+    local tf = fonts.text or imgui.GetFont()
+    local tw = (kit.measure and kit.measure(label, tf, S(15))) or S(80)
+    local bw = math.max(S(64), tw + S(22))
+    imgui.PushStyleColor(21, T.rgba(active and P.accent_bg or P.well))
+    imgui.PushStyleColor(22, T.rgba(P.hover))
+    imgui.PushStyleColor(23, T.rgba(P.accent_lo))
+    imgui.PushStyleColor(0, T.rgba(active and P.accent2 or P.text2))
+    imgui.PushStyleVar(kit.VAR.FrameRounding, S(12))
+    if imgui.Button(label .. '##kc_list_tab_' .. idx, { bw, S(26) }) then
+        cfg.list_tab = idx
+        save_config(ctx)
+    end
+    imgui.PopStyleVar(1)
+    imgui.PopStyleColor(4)
+    imgui.SameLine(0, S(6))
+end
+
+local function draw_widgets_tab(ctx)
     local cfg = cfg_of(ctx)
     imgui.TextColored(P.accent2, 'ON-SCREEN WIDGET')
     local hv = { cfg.hud == true }
@@ -130,16 +153,27 @@ local function draw_widget_chooser(ctx)
         cfg.hud = hv[1] == true
         save_config(ctx)
     end
-    imgui.TextColored(P.dim, 'Display:')
-    -- one per line: long labels ("FoV / GoV regime", "All-time total") were colliding in a fixed 3-column grid
+    imgui.TextColored(P.dim, 'Show trackers:')
+    -- one per line: long labels were colliding in a fixed 3-column grid
     for _, def in ipairs(WIDGET_DEFS) do
         checkbox_widget(ctx, def.key, def.label)
     end
     local kv = { cfg.roe_kill_only ~= false }
-    if imgui.Checkbox('RoE widget: kill / WS-use + timed challenges##kc_roe_kill_only', kv) then
+    if imgui.Checkbox('RoE: kill / WS-use objectives only##kc_roe_kill_only', kv) then
         cfg.roe_kill_only = kv[1] == true
         save_config(ctx)
     end
+    if cfg.roe_hidden and next(cfg.roe_hidden) ~= nil then
+        if imgui.Button('Re-pin hidden RoE objectives') then
+            cfg.roe_hidden = {}
+            save_config(ctx)
+        end
+    end
+end
+
+local function draw_settings_tab(ctx)
+    local cfg = cfg_of(ctx)
+    imgui.TextColored(P.accent2, 'HUD SETTINGS')
     local rv = { cfg.hud_align ~= 'left' }
     if imgui.Checkbox('HUD right-aligned (uncheck for left)##kc_hud_right', rv) then
         cfg.hud_align = rv[1] and 'right' or 'left'
@@ -152,9 +186,9 @@ local function draw_widget_chooser(ctx)
         cfg.hud_font_size = fs[1]
         save_config(ctx)
     end
-    local vs = { tonumber(cfg.hud_spacing) or 12 }                            
+    local vs = { tonumber(cfg.hud_spacing) or 12 }
     if imgui.SliderInt('HUD vertical spacing##kc_hud_spacing', vs, 0, 24) then
-        cfg.hud_spacing = vs[1]                                               
+        cfg.hud_spacing = vs[1]
         save_config(ctx)
     end
     local bg = { tonumber(cfg.hud_bg_alpha) or 0 }
@@ -181,13 +215,7 @@ local function draw_widget_chooser(ctx)
         save_config(ctx)
     end
     imgui.TextColored(P.dim, 'Shift+drag HUD to move · drag bottom-right corner to resize')
-    if cfg.roe_hidden and next(cfg.roe_hidden) ~= nil then
-        if imgui.Button('Re-pin hidden RoE objectives') then
-            cfg.roe_hidden = {}
-            save_config(ctx)
-        end
-    end
-    imgui.Separator()
+    imgui.TextColored(P.dim, 'The list scrolls with the mouse wheel when it is taller than the widget.')
 end
 
 local function draw_kills_tab(ctx)
@@ -399,17 +427,28 @@ local function draw_frame(ctx)
     if imgui.BeginChild('##kc_body', { bw, bh }, 0, T.NO_NAV) then
         imgui.PushFont(text_font, S(kit.BODY or 15))
         local cfg = cfg_of(ctx)
-        draw_widget_chooser(ctx)
-        tab_button(ctx, 1, 'Kills')
-        tab_button(ctx, 2, 'FoV / GoV')
-        tab_button(ctx, 3, 'RoE')
-        tab_button(ctx, 4, 'Hunt')
+        tab_button(ctx, 1, 'Lists')
+        tab_button(ctx, 2, 'Widgets')
+        tab_button(ctx, 3, 'Settings')
         imgui.NewLine()
         local tab = tonumber(cfg.tab) or 1
-        if tab == 2 then draw_regime_tab(ctx)
-        elseif tab == 3 then draw_roe_tab(ctx)
-        elseif tab == 4 then draw_hunt_tab(ctx)
-        else draw_kills_tab(ctx) end
+        if tab < 1 or tab > 3 then tab = 1 end
+        if tab == 2 then
+            draw_widgets_tab(ctx)
+        elseif tab == 3 then
+            draw_settings_tab(ctx)
+        else
+            list_tab_button(ctx, 1, 'Kills')
+            list_tab_button(ctx, 2, 'FoV / GoV')
+            list_tab_button(ctx, 3, 'RoE')
+            list_tab_button(ctx, 4, 'Hunt')
+            imgui.NewLine()
+            local list_tab = tonumber(cfg.list_tab) or 1
+            if list_tab == 2 then draw_regime_tab(ctx)
+            elseif list_tab == 3 then draw_roe_tab(ctx)
+            elseif list_tab == 4 then draw_hunt_tab(ctx)
+            else draw_kills_tab(ctx) end
+        end
         imgui.PopFont()
     end
     imgui.EndChild()
@@ -554,8 +593,20 @@ local function hud_entries(ctx, cfg)
             add('FOV / GOV', 'none', nil, 'regime', nil, muted_color)
         end
     end
+    local roe = ctx.roe
+    if w.challenge then
+        local list = roe.challenge_active and roe.challenge_active() or {}
+        if #list == 0 then
+            add('ROE CHALLENGE', 'none', nil, 'challenge', nil, muted_color)
+        else
+            for _, o in ipairs(list) do
+                local name, target = roe.info(o.id)
+                local progress = target > 0 and { p = o.p or 0, total = target } or nil
+                add(tostring(name):upper(), nil, progress, 'challenge', nil, title_color)
+            end
+        end
+    end
     if w.roe then
-        local roe = ctx.roe
         local kill_only = cfg.roe_kill_only ~= false
         local list = (roe.hud_active and roe.hud_active(kill_only))
             or (kill_only and (roe.kill_active and roe.kill_active() or {}) or roe.active)
@@ -563,15 +614,15 @@ local function hud_entries(ctx, cfg)
         local shown = 0
         for _, o in ipairs(list) do
             local key = tostring(o.id)
-            if not hidden[key] and not hidden[o.id] then
+            local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
+            if not is_challenge and not hidden[key] and not hidden[o.id] then
                 local name, target = roe.info(o.id)
-                local is_challenge = roe.is_challenge and roe.is_challenge(o.id)
                 local progress = target > 0 and { p = o.p or 0, total = target } or nil
                 add(tostring(name):upper(), nil, progress, 'roe', o.id, title_color)
-                shown = shown + 1                                                            
+                shown = shown + 1
             end
         end
-        if shown == 0 then
+        if shown == 0 and not (w.challenge and roe.challenge_active and #roe.challenge_active() > 0) then
             add('ROE', kill_only and 'no matching objectives' or 'none', nil, 'roe', nil, muted_color)
         end
     end
@@ -592,6 +643,7 @@ function UI.draw_hud(ctx)
     if not imgui then return end
     if not T.ensure() then return end
     local cfg = ctx.config.data
+    local io = imgui.GetIO and imgui.GetIO() or nil
     local minimized = cfg.minimized == true
     if not cfg.hud and not minimized then return end
     local entries = hud_entries(ctx, cfg)
@@ -649,7 +701,8 @@ function UI.draw_hud(ctx)
     end
     auto_h = auto_h + S(2) + S(22) + pad
     local win_w = math.max(auto_w, tonumber(cfg.hud_w) or 0)
-    local win_h = math.max(auto_h, tonumber(cfg.hud_h) or 0)
+    local stored_h = tonumber(cfg.hud_h) or 0
+    local win_h = stored_h > 0 and math.max(S(120), stored_h) or math.min(auto_h, S(520))
 
     local sw = 1920
     local ok, screen_w = pcall(vana.ui.screen)
@@ -689,18 +742,39 @@ function UI.draw_hud(ctx)
         local text_right = align_right and (right_edge - btn - gap) or right_edge
         local bar_w = math.max(S(40), text_right - text_left)
 
+        local settings_h = S(22)
+        local view_top = y + pad + heading_h + v_gap
+        local view_bottom = y + win_h - pad - settings_h - S(6)
+        local view_h = math.max(1, view_bottom - view_top)
+        local rows_h = 0
+        for i, r in ipairs(rows) do
+            rows_h = rows_h + r.h
+            if i < #rows then rows_h = rows_h + v_gap end
+        end
+        local max_scroll = math.max(0, rows_h - view_h)
+        hud_scroll = math.max(0, math.min(max_scroll, hud_scroll))
+        local wheel = io ~= nil and (io.MouseWheel or 0) or 0
+        if max_scroll > 0 and wheel ~= 0 and kit.over(x, view_top, win_w, view_h) then
+            hud_scroll = math.max(0, math.min(max_scroll, hud_scroll - wheel * S(36)))
+        end
+
         local cy = y + pad
         local hw = kit.measure(heading, f_title, head_size) or S(90)
         local hx = align_right and (right_edge - hw) or left
         hud_shadow_text(dl, hx, cy, heading, muted_color, f_title, head_size)
-        cy = cy + heading_h + v_gap
         local any_button_hovered = false
 
+        local clip = dl.PushClipRect ~= nil
+        if clip then dl:PushClipRect({ x, view_top }, { x + win_w, view_bottom }, true) end
+        cy = view_top - hud_scroll
         for ri, r in ipairs(rows) do
             local e = r.e
             local bx = align_right and (right_edge - btn) or left
             local by = cy + math.floor((r.title_h - btn) / 2)
-            local hovered, clicked = kit.hit('##kc_unpin_' .. tostring(ri) .. '_' .. tostring(e.unpin), bx, by, btn, btn)
+            local hovered, clicked = false, false
+            if by >= view_top and by + btn <= view_bottom then
+                hovered, clicked = kit.hit('##kc_unpin_' .. tostring(ri) .. '_' .. tostring(e.unpin), bx, by, btn, btn)
+            end
             if hovered then any_button_hovered = true end
             T.fill(dl, bx, by, btn, btn, '#FFFFFF', S(3), 0, hovered and 0.14 or 0.06)
             T.outline(dl, bx, by, btn, btn, hovered and P.accent or '#FFFFFF', S(3), 0, 1, hovered and 0.9 or 0.18)
@@ -738,6 +812,15 @@ function UI.draw_hud(ctx)
             end
             cy = cy + r.h + v_gap
         end
+        if clip then dl:PopClipRect() end
+        if max_scroll > 0 then
+            local track_x = align_right and (x + S(2)) or (x + win_w - S(5))
+            local track_w = S(3)
+            T.fill(dl, track_x, view_top, track_w, view_h, '#FFFFFF', S(2), 0, 0.10)
+            local thumb_h = math.max(S(22), view_h * (view_h / math.max(1, rows_h)))
+            local thumb_y = view_top + (view_h - thumb_h) * (hud_scroll / max_scroll)
+            T.fill(dl, track_x, thumb_y, track_w, thumb_h, title_color, S(2), 0, 0.75)
+        end
 
         local sx = left
         local sy = y + win_h - pad - S(22)
@@ -767,7 +850,7 @@ function UI.draw_hud(ctx)
             if (tonumber(cfg.hud_x) or 0) <= 0 then cfg.hud_x = math.floor(x) end
             if (tonumber(cfg.hud_y) or 0) <= 0 then cfg.hud_y = math.floor(y) end
             cfg.hud_w = math.max(auto_w, math.floor((mx - hud_resize.grab[1] - x) / k))
-            cfg.hud_h = math.max(auto_h, math.floor((my - hud_resize.grab[2] - y) / k))
+            cfg.hud_h = math.max(S(120), math.floor((my - hud_resize.grab[2] - y) / k))
         elseif hud_resize ~= nil then
             hud_resize = nil
             save_config(ctx)
@@ -775,7 +858,6 @@ function UI.draw_hud(ctx)
         if ghover or gactive then any_button_hovered = true end
 
         -- Shift-drag anywhere on the overlay to move it (buttons still win their clicks).
-        local io = imgui.GetIO and imgui.GetIO() or nil
         local shift = io ~= nil and io.KeyShift == true
         if hud_drag == nil and shift and not any_button_hovered and not gactive
             and kit.over(x, y, win_w, win_h) and imgui.IsMouseClicked(0) then

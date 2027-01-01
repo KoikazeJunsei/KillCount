@@ -70,6 +70,14 @@ function Roe.kill_active()
     return out
 end
 
+function Roe.challenge_active()
+    local out = {}
+    for _, o in ipairs(Roe.active) do
+        if Roe.is_challenge(o.id) then out[#out + 1] = o end
+    end
+    return out
+end
+
 -- Timed RoE challenges (server flags include "timed": Magic/Physical Damage Kills, Vanquish Arcana, etc.). These
 -- rotate, so the widget always keeps active ones even when the regular RoE list is filtered to kill objectives.
 function Roe.load_challenges()
